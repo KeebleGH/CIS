@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#7ab8f5"/>
+      <stop offset="0.55" stop-color="#3584e4"/>
+      <stop offset="1" stop-color="#1c71d8"/>
+    </linearGradient>
+    <clipPath id="photo-clip">
+      <rect x="50" y="30" width="36" height="42" rx="3"/>
+    </clipPath>
+  </defs>
+
+  <rect x="8" y="8" width="112" height="112" rx="26" fill="url(#tile)"/>
+  <rect x="8.5" y="8.5" width="111" height="111" rx="25.5" fill="none"
+        stroke="#ffffff" stroke-opacity="0.18"/>
+
+  <path d="M26 62 v-6 a9 9 0 0 1 9-9 h17 l7 8 h34 a9 9 0 0 1 9 9 v26
+           a9 9 0 0 1-9 9 H35 a9 9 0 0 1-9-9 z" fill="#deddda"/>
+
+  <g transform="rotate(-12 68 52)">
+    <rect x="46" y="26" width="44" height="50" rx="5" fill="#ffffff"
+          stroke="#b8b6b2" stroke-width="1.5"/>
+    <rect x="50" y="30" width="36" height="42" rx="3" fill="#99c1f1"/>
+    <g clip-path="url(#photo-clip)">
+      <circle cx="76" cy="40" r="5" fill="#f6d32d"/>
+      <path d="M50 66 l10 -13 8 9 6 -6 12 13 z" fill="#33d17a"/>
+      <path d="M50 70 l9 -9 6 6 7 -5 10 10 v0 z" fill="#2ec27e"/>
+    </g>
+  </g>
+
+  <path d="M26 66 C 44 74, 84 74, 102 66 v24 a9 9 0 0 1-9 9 H35
+           a9 9 0 0 1-9-9 z" fill="#f6f5f4"/>
+  <path d="M26 66 C 44 74, 84 74, 102 66" fill="none"
+        stroke="#e8e7e4" stroke-width="1.5"/>
+</svg>

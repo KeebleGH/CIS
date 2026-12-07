@@ -1,2 +1,120 @@
-# Fanart-sorter
-Sort pictures from one folder into another. Image idenitification done via CLIP
+<p align="center">
+  <img src="docs/icon.png" width="96" alt="Fanart Sorter icon">
+</p>
+
+<h1 align="center">Fanart Sorter</h1>
+
+<p align="center">
+  <strong>One image. One click. The right character folder.</strong><br>
+  A small GTK4 app for sorting a folder of unsorted fanart.
+</p>
+
+<p align="center">
+  <img src="docs/screenshot.jpg" alt="Fanart Sorter sorting a folder of fanart" width="900">
+</p>
+
+## What it does
+
+Open the folder full of unsorted images. Fanart Sorter shows them one at a
+time and lists the character folders in your collection. Click a folder to move
+the image there and advance to the next one.
+
+- **Suggested folders:** with CLIP enabled, the five closest folders appear at the top.
+- **Search or create:** type to filter; press `Enter` to move to a unique match or create the typed folder.
+- **Skip:** leave an image for later.
+- **Remove Photo:** send it to the system trash.
+- **Undo:** take back the last move.
+- Existing files are never overwritten; a clash becomes `name (2).jpg`.
+
+Your folder names are the categories:
+
+```text
+haikyuu/
+├── Unsorted/              ← open this folder
+├── Hinata Shoyo/          ← click to move the image here
+├── Tobio Kageyama/
+└── Karasuno/
+```
+
+The destination defaults to the source folder's parent, and the source folder is
+hidden from the list. The app only moves images; it never edits them.
+
+## Install
+
+You need Linux, Python 3.10+, GTK 4, and libadwaita 1.5 or newer.
+
+| Distribution | Command |
+|---|---|
+| Arch / Manjaro | `sudo pacman -S --needed python-gobject gtk4 libadwaita` |
+| Fedora | `sudo dnf install python3-gobject gtk4 libadwaita` |
+| Ubuntu 24.04+ / Debian 13+ | `sudo apt install python3-gi gir1.2-gtk-4.0 gir1.2-adw-1` |
+
+Clone the repository, then install it for your user:
+
+```bash
+git clone https://github.com/your-name/fanart-sort.git   # use the URL from the Code button
+cd fanart-sort
+./scripts/install.sh
+```
+
+Launch **Fanart Sorter** from the application menu, or run:
+
+```bash
+fanart-sort
+fanart-sort ~/Pictures/haikyuu/Unsorted
+```
+
+The installer needs no root. On first launch, the app may install `numpy`,
+`Pillow`, and `onnxruntime` into a private environment (about 100–150 MB).
+You can skip that and still sort manually.
+
+## Keyboard shortcuts
+
+| Shortcut | Action |
+|---|---|
+| `Ctrl+O` | Open a folder |
+| `←` / `→` | Previous / next image |
+| `S` | Skip the current image |
+| `1`–`5` | Move to suggested folder 1–5 |
+| `Ctrl+Z` | Undo the last move |
+| `Ctrl+R` | Rescan files and suggestions |
+| `Enter` | Apply destination path, or move/create from folder search |
+
+## What CLIP does
+
+CLIP is optional. It compares the current image with the images already in your
+destination folders and puts the **five closest folders** at the top of the
+sidebar. Everything runs locally — images are never uploaded.
+
+Each folder is scored by the average cosine similarity of its 10 closest
+images. A folder with several consistent images gives better suggestions than
+one with a couple of random pictures. Manual sorting works without CLIP.
+
+To enable it:
+
+1. Click **CLIP** in the top-right corner.
+2. Under **Model settings**, click **Download CLIP model** (about 89 MB).
+3. Wait for the download; suggestions appear as the scan runs.
+
+The **CLIP** dialog can also rescan files, delete and rebuild the embedding
+cache, verify or remove the model, and open the model/cache folders. Embeddings
+are cached in `~/.cache/fanart-sort/embeddings`, so later scans are faster.
+
+## Uninstall
+
+From the checkout:
+
+```bash
+./scripts/uninstall.sh
+```
+
+It removes the launcher, application-menu entry, icons, private ML environment,
+CLIP model, and caches. **Your images and folders are never touched.**
+
+Useful options:
+
+```bash
+./scripts/uninstall.sh --dry-run     # preview
+./scripts/uninstall.sh --yes         # no confirmation
+./scripts/uninstall.sh --keep-models # keep the CLIP weights
+```

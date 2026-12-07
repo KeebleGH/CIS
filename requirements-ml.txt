@@ -1,0 +1,11 @@
+# Optional runtime for the image-recognition model layer.
+#
+# Installed automatically into a private environment by:
+#   python3 -m fanartsort.model_cli setup
+# or on first use of an image-recognition command / app launch.
+#
+# The GTK app and `python3 -m fanartsort.model_cli list` work without these.
+# System pip and root access are not required.
+numpy>=1.26
+Pillow>=10
+onnxruntime>=1.17

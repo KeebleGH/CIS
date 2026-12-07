@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Fanart Sorter
+GenericName=Image Sorter
+Comment=Sort fanart into character folders
+Exec=@EXEC@ %f
+Icon=io.github.fanartsort.FanartSorter
+Terminal=false
+Categories=Graphics;2DGraphics;Viewer;
+Keywords=fanart;sort;images;folders;
+MimeType=inode/directory;
+StartupNotify=true
+StartupWMClass=fanart-sort
