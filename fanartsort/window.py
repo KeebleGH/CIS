@@ -11,7 +11,7 @@ import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 
-from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango
+from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk, Pango
 
 from . import ml_env
 from .core import (
@@ -28,6 +28,7 @@ from .core import (
 )
 from .model_catalog import human_size
 from .preferences import Settings, load_settings, save_settings
+from .source_tree import SourceTreePanel
 from .suggestions import (
     PHASE_ERROR,
     PHASE_LOADING_MODEL,
@@ -220,50 +221,38 @@ class MainWindow(Adw.ApplicationWindow):
         header = Adw.HeaderBar()
         header.set_title_widget(self.title_widget)
 
-        self.open_button = Gtk.Button()
-        self.open_button.set_child(
-            Adw.ButtonContent(
-                icon_name="folder-open-symbolic",
-                label="Open Folder…",
-            )
+        self.source_toggle = Gtk.ToggleButton()
+        self.source_toggle.set_icon_name("sidebar-show-symbolic")
+        self.source_toggle.set_active(True)
+        self.source_toggle.set_tooltip_text("Toggle source folders")
+        self._set_accessible_label(
+            self.source_toggle, "Toggle source folders"
         )
-        self.open_button.set_tooltip_text("Open a folder of fanart (Ctrl+O)")
-        self.open_button.connect("clicked", self._on_open_clicked)
+        header.pack_start(self.source_toggle)
+        toolbar.add_top_bar(header)
 
-        self.undo_button = Gtk.Button()
-        self.undo_button.set_child(
-            Adw.ButtonContent(
-                icon_name="edit-undo-symbolic",
-                label="Undo",
-            )
-        )
-        self.undo_button.set_tooltip_text("Undo the last move (Ctrl+Z)")
-        self.undo_button.set_sensitive(False)
-        self.undo_button.connect("clicked", lambda _button: self.undo_last())
+        self.split_view = Adw.OverlaySplitView()
+        self.split_view.set_sidebar_position(Gtk.PackType.START)
+        self.split_view.set_min_sidebar_width(220)
+        self.split_view.set_max_sidebar_width(360)
+        self.split_view.set_show_sidebar(True)
+        toolbar.set_content(self.split_view)
 
         self._build_clip_dialog()
-        self.clip_button = Gtk.Button()
-        self.clip_button.set_child(
-            Adw.ButtonContent(
-                icon_name="system-search-symbolic",
-                label="CLIP",
-            )
+        self._build_source_tree()
+        self.split_view.set_sidebar(self.source_tree)
+        self._sidebar_binding = self.source_toggle.bind_property(
+            "active",
+            self.split_view,
+            "show-sidebar",
+            GObject.BindingFlags.BIDIRECTIONAL
+            | GObject.BindingFlags.SYNC_CREATE,
         )
-        self.clip_button.set_tooltip_text("CLIP search options")
-        self.clip_button.connect("clicked", self._on_clip_clicked)
-
-        # pack_end places later children to the left, so pack right-to-left:
-        # Undo, then Open Folder, then CLIP gives CLIP | Open Folder | Undo.
-        header.pack_end(self.undo_button)
-        header.pack_end(self.open_button)
-        header.pack_end(self.clip_button)
-
-        toolbar.add_top_bar(header)
 
         body = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
         body.set_hexpand(True)
         body.set_vexpand(True)
-        toolbar.set_content(body)
+        self.split_view.set_content(body)
 
         self.stack = Gtk.Stack()
         self.stack.set_hexpand(True)
@@ -280,6 +269,8 @@ class MainWindow(Adw.ApplicationWindow):
         body.append(self.sidebar)
         self.sidebar.set_visible(False)
 
+        toolbar.add_bottom_bar(self._build_bottom_bar())
+
         controller = Gtk.EventControllerKey()
         controller.connect("key-pressed", self._on_key_pressed)
         self.add_controller(controller)
@@ -288,6 +279,85 @@ class MainWindow(Adw.ApplicationWindow):
         click_controller.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
         click_controller.connect("pressed", self._on_window_pressed)
         self.add_controller(click_controller)
+
+    def _build_source_tree(self) -> None:
+        self.source_tree = SourceTreePanel(
+            on_folder_activated=self._open_source_folder,
+            on_browse=self.choose_folder,
+            on_error=self._toast,
+        )
+
+    def _build_bottom_bar(self) -> Gtk.Box:
+        bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        bar.add_css_class("bottom-bar")
+        bar.set_halign(Gtk.Align.START)
+
+        self.clip_button = Gtk.Button(icon_name="emblem-system-symbolic")
+        self.clip_button.add_css_class("flat")
+        self.clip_button.set_tooltip_text("CLIP settings")
+        self._set_accessible_label(self.clip_button, "CLIP settings")
+        self.clip_button.connect("clicked", self._on_clip_clicked)
+
+        self.rescan_button = Gtk.Button(icon_name="system-search-symbolic")
+        self.rescan_button.add_css_class("flat")
+        self.rescan_button.set_tooltip_text("Rescan files (Ctrl+R)")
+        self._set_accessible_label(
+            self.rescan_button, "Rescan files (Ctrl+R)"
+        )
+        self.rescan_button.connect("clicked", self._on_rescan_clicked)
+
+        overlay = Gtk.Overlay()
+        overlay.set_child(self.rescan_button)
+
+        self.scan_spinner = Gtk.Spinner()
+        self.scan_spinner.set_visible(False)
+        self.scan_spinner.set_can_target(False)
+        self.scan_spinner.set_size_request(24, 24)
+        self.scan_spinner.set_halign(Gtk.Align.CENTER)
+        self.scan_spinner.set_valign(Gtk.Align.CENTER)
+        overlay.add_overlay(self.scan_spinner)
+
+        bar.append(self.clip_button)
+        bar.append(overlay)
+        return bar
+
+    @staticmethod
+    def _set_accessible_label(widget: Gtk.Widget, text: str) -> None:
+        try:
+            widget.update_property(
+                [Gtk.AccessibleProperty.LABEL], [text]
+            )
+        except (AttributeError, TypeError):
+            pass
+
+    def _on_rescan_clicked(self, _button: Gtk.Button) -> None:
+        self._set_scanning_indicator(True)
+        self.refresh_files()
+
+    def _set_scanning_indicator(self, active: bool) -> None:
+        """Show and spin the bottom-bar ring while CLIP is working."""
+
+        spinner = getattr(self, "scan_spinner", None)
+        if spinner is None:
+            return
+        if active:
+            spinner.set_visible(True)
+            spinner.start()
+        else:
+            spinner.stop()
+            spinner.set_visible(False)
+
+    def _open_source_folder(self, folder: Path) -> None:
+        """Open a folder picked in the source tree, keeping the current
+        position when it is already open."""
+
+        if self.folder is not None and self.images:
+            if resolve_path(folder) == resolve_path(self.folder):
+                source_tree = getattr(self, "source_tree", None)
+                if source_tree is not None:
+                    source_tree.reveal(folder)
+                return
+        self.load_folder(folder)
 
     @staticmethod
     def _require_clip_dialog_support() -> None:
@@ -668,7 +738,10 @@ class MainWindow(Adw.ApplicationWindow):
         self.empty_page = Adw.StatusPage(
             icon_name="folder-pictures-symbolic",
             title="Nothing to sort yet",
-            description="Open a folder of fanart to preview the images inside.",
+            description=(
+                "Pick a folder in the left source tree, type a path into its "
+                "box, or open a folder to preview the images inside."
+            ),
         )
         empty_button = Gtk.Button(label="Open Folder…")
         empty_button.add_css_class("pill")
@@ -850,6 +923,20 @@ class MainWindow(Adw.ApplicationWindow):
         )
         self.sidebar.append(self.remove_button)
 
+        self.undo_button = Gtk.Button()
+        self.undo_button.set_child(
+            Adw.ButtonContent(
+                icon_name="edit-undo-symbolic",
+                label="Undo",
+            )
+        )
+        self.undo_button.set_tooltip_text("Undo the last move (Ctrl+Z)")
+        self.undo_button.set_sensitive(False)
+        self.undo_button.connect(
+            "clicked", lambda _button: self.undo_last()
+        )
+        self.sidebar.append(self.undo_button)
+
         hint = Gtk.Label(
             label=(
                 "Click a folder to move the current image, or type a new "
@@ -949,6 +1036,10 @@ class MainWindow(Adw.ApplicationWindow):
 
     def load_folder(self, folder: Path) -> None:
         self._cancel_suggestions()
+        # Any scan that was running belonged to the previous folder.  Stop
+        # its bottom-bar indicator here so the empty/error paths below cannot
+        # leave it spinning forever.
+        self._set_scanning_indicator(False)
         folder = folder.expanduser()
         try:
             folder = folder.resolve()
@@ -970,6 +1061,10 @@ class MainWindow(Adw.ApplicationWindow):
             self.empty_page.set_title("Can't open that folder")
             self.empty_page.set_description(GLib.markup_escape_text(str(exc)))
             self.stack.set_visible_child_name("empty")
+            self._set_scanning_indicator(False)
+            source_tree = getattr(self, "source_tree", None)
+            if source_tree is not None:
+                source_tree.set_current_folder(None)
             self._refresh_clip_dialog()
             return
 
@@ -977,6 +1072,10 @@ class MainWindow(Adw.ApplicationWindow):
         self.images = images
         self.index = 0
         self.sorted_count = 0
+
+        source_tree = getattr(self, "source_tree", None)
+        if source_tree is not None:
+            source_tree.set_current_folder(folder)
 
         name = folder.name or str(folder)
         self.set_title(f"{name} — {APP_DISPLAY_NAME}")
@@ -1014,14 +1113,17 @@ class MainWindow(Adw.ApplicationWindow):
         """
 
         if self.folder is None:
+            self._set_scanning_indicator(False)
             self._toast("Open a folder first.")
             return
         if getattr(self, "_clip_maintenance_running", False) or (
             self._clip_destructive_active()
         ):
+            self._set_scanning_indicator(False)
             self._toast("Wait for CLIP maintenance to finish.")
             return
 
+        self._set_scanning_indicator(True)
         old_index = self.index
         current = (
             self.images[old_index] if 0 <= old_index < len(self.images) else None
@@ -1029,6 +1131,7 @@ class MainWindow(Adw.ApplicationWindow):
         try:
             images = find_images(self.folder)
         except OSError as exc:
+            self._set_scanning_indicator(False)
             self._show_error("Couldn't rescan the folder", str(exc))
             return
 
@@ -1060,6 +1163,7 @@ class MainWindow(Adw.ApplicationWindow):
 
     def _show_no_images(self) -> None:
         self._cancel_suggestions()
+        self._set_scanning_indicator(False)
         self.sidebar.set_visible(False)
         self.empty_page.set_icon_name("folder-pictures-symbolic")
         self.empty_page.set_title("No images in this folder")
@@ -1107,6 +1211,7 @@ class MainWindow(Adw.ApplicationWindow):
 
     def _show_sorted(self) -> None:
         self._cancel_suggestions()
+        self._set_scanning_indicator(False)
         self.picture.set_paintable(None)
         self.sidebar.set_visible(False)
         count = self.sorted_count
@@ -1123,6 +1228,7 @@ class MainWindow(Adw.ApplicationWindow):
 
     def _show_no_images_left(self) -> None:
         self._cancel_suggestions()
+        self._set_scanning_indicator(False)
         self.picture.set_paintable(None)
         self.sidebar.set_visible(False)
         folder_name = self.folder.name if self.folder is not None else "this folder"
@@ -1577,6 +1683,9 @@ class MainWindow(Adw.ApplicationWindow):
         self.suggestion_status.set_tooltip_text(None)
 
         phase = update.phase
+        self._set_scanning_indicator(
+            phase in (PHASE_LOADING_MODEL, PHASE_SCANNING)
+        )
 
         if phase == PHASE_RUNTIME_MISSING:
             self._render_suggestion_rows(())
@@ -1926,6 +2035,8 @@ class MainWindow(Adw.ApplicationWindow):
         )
         if accepted is False:
             self._show_suggestion_notice("CLIP maintenance is running…")
+        else:
+            self._set_scanning_indicator(True)
         return False
 
     def _reset_suggestion_panel(self) -> None:
@@ -1951,6 +2062,7 @@ class MainWindow(Adw.ApplicationWindow):
         self.suggestion_spinner.set_visible(False)
         self.suggestion_progress.set_visible(False)
         self.suggestion_status.set_text(message)
+        self._set_scanning_indicator(False)
 
     def _restart_suggestions_if_viewing(self) -> None:
         if (
@@ -2145,8 +2257,8 @@ class MainWindow(Adw.ApplicationWindow):
 
     def choose_folder(self) -> None:
         dialog = Gtk.FileDialog(title="Open a folder of fanart", modal=True)
-        if self.folder is not None:
-            dialog.set_initial_folder(Gio.File.new_for_path(str(self.folder)))
+        start = self.folder or Path.home()
+        dialog.set_initial_folder(Gio.File.new_for_path(str(start)))
         dialog.select_folder(self, None, self._on_folder_chosen)
 
     def _on_folder_chosen(self, dialog: Gtk.FileDialog, result) -> None:

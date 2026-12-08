@@ -9,10 +9,12 @@ from fanartsort.core import (
     find_folders,
     find_images,
     find_images_recursive,
+    has_visible_subfolder,
     matches_query,
     move_image,
     natural_key,
     resolve_path,
+    resolve_path_input,
     undo_move,
     unique_destination,
     validate_folder_name,
@@ -346,6 +348,109 @@ class ResolvePathTests(unittest.TestCase):
             Path, "resolve", side_effect=ValueError("embedded null")
         ):
             self.assertEqual(resolve_path(path), path)
+
+
+class ResolvePathInputTests(unittest.TestCase):
+    def test_strips_and_resolves_relative_to_base(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp) / "home"
+            base.mkdir()
+            expected = (base / "Art" / "Unsorted").resolve()
+
+            self.assertEqual(
+                resolve_path_input("  Art/Unsorted  ", base), expected
+            )
+
+    def test_expands_home(self):
+        expected = Path("~/Pictures").expanduser().resolve()
+        self.assertEqual(
+            resolve_path_input("~/Pictures", Path("/tmp")), expected
+        )
+
+    def test_absolute_input_ignores_the_base(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            absolute = Path(tmp) / "somewhere"
+            self.assertEqual(
+                resolve_path_input(str(absolute), Path("/")),
+                absolute.resolve(),
+            )
+
+    def test_empty_input_raises(self):
+        for text in ("", "   ", "\t"):
+            with self.subTest(text=text):
+                with self.assertRaises(ValueError):
+                    resolve_path_input(text, Path("/tmp"))
+
+    def test_unknown_user_is_reported_as_a_value_error(self):
+        with self.assertRaises(ValueError):
+            resolve_path_input(
+                "~fanart-sort-no-such-user/file", Path("/tmp")
+            )
+
+
+class HasVisibleSubfolderTests(unittest.TestCase):
+    def test_true_for_a_visible_subfolder(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "nested").mkdir()
+            self.assertTrue(has_visible_subfolder(root))
+
+    def test_ignores_files_and_hidden_folders(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "notes.txt").write_text("x", encoding="utf-8")
+            (root / ".hidden").mkdir()
+            self.assertFalse(has_visible_subfolder(root))
+
+    def test_false_for_missing_or_non_folder_paths(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            file_path = root / "notes.txt"
+            file_path.write_text("x", encoding="utf-8")
+
+            self.assertFalse(has_visible_subfolder(root / "missing"))
+            self.assertFalse(has_visible_subfolder(file_path))
+
+    def test_scan_errors_are_reported_as_false(self):
+        with mock.patch(
+            "fanartsort.core.os.scandir", side_effect=OSError("denied")
+        ):
+            self.assertFalse(has_visible_subfolder(Path("/unreadable")))
+
+    def test_scan_stops_at_the_first_visible_subfolder(self):
+        class Entry:
+            def __init__(self, name, is_dir=True):
+                self.name = name
+                self._is_dir = is_dir
+
+            def is_dir(self):
+                return self._is_dir
+
+        scanned = []
+
+        class Scan:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def __iter__(self):
+                for entry in (
+                    Entry(".hidden"),
+                    Entry("file.txt", is_dir=False),
+                    Entry("match"),
+                    Entry("later"),
+                ):
+                    scanned.append(entry.name)
+                    yield entry
+
+        with mock.patch(
+            "fanartsort.core.os.scandir", return_value=Scan()
+        ):
+            self.assertTrue(has_visible_subfolder(Path("/any")))
+
+        self.assertEqual(scanned, [".hidden", "file.txt", "match"])
 
 
 class MatchesQueryTests(unittest.TestCase):

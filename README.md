@@ -19,12 +19,16 @@ Open the folder full of unsorted images. Fanart Sorter shows them one at a
 time and lists the character folders in your collection. Click a folder to move
 the image there and advance to the next one.
 
+- **Source folder tree:** a collapsible panel on the left shows the folders in
+  your Home directory; click a folder to sort the images directly inside it.
+- **Path box:** type an absolute path, a `~` path, or a path relative to Home in
+  the box and press `Enter`; the folder button beside it opens the file chooser.
 - **Suggested folders:** with CLIP enabled, the five closest folders appear at the top.
 - **All folders toggle:** in the *Suggested folders* header, also suggest nested folders and folders elsewhere in the CLIP cache.
 - **Search or create:** type to filter; press `Enter` to move to a unique match or create the typed folder.
 - **Skip:** leave an image for later.
 - **Remove Photo:** send it to the system trash.
-- **Undo:** take back the last move.
+- **Undo:** take back the last move from the right sidebar.
 - Existing files are never overwritten; a clash becomes `name (2).jpg`.
 
 Your folder names are the categories:
@@ -39,6 +43,12 @@ haikyuu/
 
 The destination defaults to the source folder's parent, and the source folder is
 hidden from the list. The app only moves images; it never edits them.
+
+The left **Source folders** panel is shown by default; toggle it with the button
+at the left of the header. It lists the folders inside your Home directory,
+expanding as you browse. The dim caption explains when the current folder lives
+outside Home. The gear button at the bottom-left opens **CLIP settings**, and
+the magnifying-glass button rescans the source folder (`Ctrl+R`).
 
 ## Install
 
@@ -102,7 +112,7 @@ lives in `gachiakuta/Tamsy` elsewhere in the cache.
 
 To enable it:
 
-1. Click **CLIP** in the top-right corner.
+1. Click the gear icon at the bottom-left to open **CLIP settings**.
 2. Under **Model settings**, click **Download CLIP model** (about 89 MB).
 3. Wait for the download; suggestions appear as the scan runs.
 
