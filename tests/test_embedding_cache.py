@@ -379,6 +379,30 @@ class EmbeddingCacheTests(unittest.TestCase):
         self.assertFalse(broken_vector.exists())
         self.assertTrue(directory.is_dir())
 
+    def test_remove_under_skips_sidecars_that_cannot_be_read(self):
+        excluded = Path(self.temp.name) / "photos"
+        excluded.mkdir()
+        blocked = excluded / "trip.jpg"
+        blocked.write_bytes(b"blocked")
+        self.cache.store("clip-vit-b32", blocked, np.array([1.0, 0.0]))
+        vector = self.cache.path_for("clip-vit-b32", blocked)
+        sidecar = vector.with_suffix(".json")
+        real_read_text = Path.read_text
+
+        def failing_read_text(path, *args, **kwargs):
+            if path == sidecar:
+                raise PermissionError(13, "temporarily unavailable")
+            return real_read_text(path, *args, **kwargs)
+
+        with mock.patch.object(Path, "read_text", failing_read_text):
+            removed = self.cache.remove_under(
+                "clip-vit-b32", [excluded]
+            )
+
+        self.assertEqual(removed, 0)
+        self.assertTrue(vector.exists())
+        self.assertTrue(sidecar.exists())
+
     def test_remove_under_returns_zero_without_matches_or_a_cache(self):
         missing = Path(self.temp.name) / "missing"
         excluded = Path(self.temp.name) / "photos"

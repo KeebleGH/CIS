@@ -48,8 +48,10 @@ def collect_folder_images(
     When *recursive* is true, an unreadable nested directory is recorded in
     the returned error list but does not discard readable siblings.  Blocked
     destination subtrees are pruned before they are walked unless an included
-    folder re-enables them.  Setting *cancel* aborts the collection with
-    ``InterruptedError``.
+    folder re-enables them.  A partially blocked destination root is still
+    walked so its included descendants are found; files directly in that root
+    are returned here and filtered by the later leaf-folder stage.  Setting
+    *cancel* aborts the collection with ``InterruptedError``.
     """
 
     blocked = [

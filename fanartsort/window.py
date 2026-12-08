@@ -571,9 +571,15 @@ class MainWindow(Adw.ApplicationWindow):
         old_excluded, old_included = before
         new_excluded, new_included = after
         for folder in new_excluded:
-            if any(is_within(folder, root) for root in old_excluded):
-                continue
             if any(is_within(folder, root) for root in new_included):
+                continue
+            if any(is_within(folder, root) for root in old_excluded):
+                # The root was already blocked, but an old inclusion may
+                # have re-enabled it (possibly as its ancestor).
+                if any(
+                    is_within(folder, root) for root in old_included
+                ):
+                    return True
                 continue
             return True
         for folder in old_included:
@@ -807,11 +813,17 @@ class MainWindow(Adw.ApplicationWindow):
             # so refresh_files() is allowed to start the promised rescan.
             self.refresh_files()
 
+        def on_error(_error: str) -> None:
+            # The purge already stopped the scan and cleared the request, so
+            # a failed deletion must still bring suggestions back.
+            self.refresh_files()
+
         self._start_clip_maintenance(
             "Couldn't update the embedding cache",
             work,
             done,
             destructive=True,
+            on_error=on_error,
         )
 
     def _build_clip_download_progress_row(self) -> Adw.ActionRow:
@@ -2647,7 +2659,13 @@ class MainWindow(Adw.ApplicationWindow):
         dialog.present(self._alert_parent())
 
     def _start_clip_maintenance(
-        self, heading: str, work, done, *, destructive: bool = False
+        self,
+        heading: str,
+        work,
+        done,
+        *,
+        destructive: bool = False,
+        on_error=None,
     ) -> None:
         if self._clip_maintenance_running:
             return
@@ -2670,6 +2688,7 @@ class MainWindow(Adw.ApplicationWindow):
                 result,
                 error,
                 done,
+                on_error,
             )
 
         threading.Thread(
@@ -2679,7 +2698,7 @@ class MainWindow(Adw.ApplicationWindow):
         ).start()
 
     def _finish_clip_maintenance(
-        self, heading: str, result, error: str | None, done
+        self, heading: str, result, error: str | None, done, on_error=None
     ) -> bool:
         self._clip_maintenance_running = False
         self._clip_destructive_running = False
@@ -2688,6 +2707,11 @@ class MainWindow(Adw.ApplicationWindow):
             return False
         if error is not None:
             self._show_error(heading, error)
+            if on_error is not None:
+                try:
+                    on_error(error)
+                except Exception as exc:  # noqa: BLE001 - keep the UI alive
+                    ml_env.log(f"maintenance error callback failed: {exc}")
         else:
             try:
                 done(result)

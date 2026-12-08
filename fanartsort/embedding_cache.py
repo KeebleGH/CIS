@@ -297,7 +297,8 @@ class EmbeddingCache:
         roots and, when it also has inclusion overrides, those are kept even
         when they sit inside an excluded root.  Malformed sidecars cannot
         name their image, so they are removed with their sibling vector and
-        count as one removed entry.  Returns the number of entries removed.
+        count as one removed entry.  Sidecars that cannot be read at all are
+        left for :meth:`prune`.  Returns the number of entries removed.
         """
 
         blocked = [resolve_path(Path(folder)) for folder in folders]
@@ -322,7 +323,23 @@ class EmbeddingCache:
                     break
                 if sidecar.is_dir() and not sidecar.is_symlink():
                     continue
-                metadata = self._read_metadata(sidecar)
+                try:
+                    text = sidecar.read_text(encoding="utf-8")
+                except OSError:
+                    # A transient read failure is not proof of malformed
+                    # data; leave the entry for prune() to judge later.
+                    continue
+                except UnicodeError:
+                    text = None
+                if text is None:
+                    metadata = None
+                else:
+                    try:
+                        metadata = json.loads(text)
+                    except (TypeError, ValueError, RecursionError):
+                        metadata = None
+                if not isinstance(metadata, dict):
+                    metadata = None
                 recorded = metadata.get("path") if metadata else None
                 if isinstance(recorded, str) and "\0" not in recorded:
                     image = resolve_path(Path(recorded))

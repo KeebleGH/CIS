@@ -929,8 +929,16 @@ class ClipFolderFilterTests(unittest.TestCase):
         )
         window.maintenance_calls = []
 
-        def start_maintenance(heading, work, done, *, destructive=False):
+        def start_maintenance(
+            heading,
+            work,
+            done,
+            *,
+            destructive=False,
+            on_error=None,
+        ):
             window.maintenance_calls.append((heading, destructive))
+            window.last_on_error = on_error
             done(work())
 
         window._start_clip_maintenance = start_maintenance
@@ -1043,6 +1051,66 @@ class ClipFolderFilterTests(unittest.TestCase):
             window.maintenance_calls,
             [("Couldn't update the embedding cache", True)],
         )
+        self.assertEqual(window.rescans, [True])
+
+    def test_removing_an_ancestor_inclusion_purges_the_exclusion(self):
+        window = self.make_window()
+        window._settings = Settings(
+            clip_exclude_folders=(str(self.included.resolve()),),
+            clip_include_folders=(str(self.folder.resolve()),),
+        )
+        removed = []
+        window._suggestions = SimpleNamespace(
+            remove_blocked_folders=lambda folders, **kwargs: removed.append(
+                (tuple(folders), kwargs)
+            )
+        )
+
+        MainWindow._remove_clip_filter_folder(
+            window, "include", self.folder
+        )
+
+        self.assertEqual(window._settings.clip_include_folders, ())
+        self.assertEqual(
+            removed, [((self.included.resolve(),), {})]
+        )
+        self.assertEqual(
+            window.maintenance_calls,
+            [("Couldn't update the embedding cache", True)],
+        )
+        self.assertEqual(window.rescans, [True])
+
+    def test_purge_failure_still_rescans(self):
+        window = self.make_window()
+        window._suggestions = SimpleNamespace(
+            remove_blocked_folders=lambda *args, **kwargs: (
+                _ for _ in ()
+            ).throw(OSError("cache unavailable"))
+        )
+        errors = []
+
+        def start_maintenance(
+            heading,
+            work,
+            done,
+            *,
+            destructive=False,
+            on_error=None,
+        ):
+            try:
+                work()
+            except Exception as exc:  # noqa: BLE001 - simulated finish
+                errors.append(str(exc))
+                if on_error is not None:
+                    on_error(str(exc))
+
+        window._start_clip_maintenance = start_maintenance
+
+        MainWindow._add_clip_filter_folder(
+            window, "exclude", self.folder
+        )
+
+        self.assertEqual(errors, ["cache unavailable"])
         self.assertEqual(window.rescans, [True])
 
     def test_filter_mutations_refuse_while_maintenance_runs(self):
@@ -2593,6 +2661,36 @@ class ClipDialogTests(unittest.TestCase):
         )
         self.assertFalse(window._clip_maintenance_running)
         self.assertFalse(window._clip_destructive_running)
+
+    def test_maintenance_failure_runs_the_optional_error_callback(self):
+        window = self.make_window(self.FakeSuggestions(installed=True))
+        window._clip_maintenance_running = True
+        window._clip_destructive_running = True
+        window._refresh_clip_dialog = lambda: None
+        window._request_cache_stats = lambda: None
+        errors = []
+        window._show_error = lambda heading, body: errors.append(
+            (heading, body)
+        )
+        done_calls = []
+        error_calls = []
+
+        MainWindow._finish_clip_maintenance(
+            window,
+            "Couldn't update the embedding cache",
+            None,
+            "disk full",
+            lambda _result: done_calls.append(True),
+            error_calls.append,
+        )
+
+        self.assertEqual(done_calls, [])
+        self.assertEqual(error_calls, ["disk full"])
+        self.assertEqual(
+            errors,
+            [("Couldn't update the embedding cache", "disk full")],
+        )
+        self.assertFalse(window._clip_maintenance_running)
 
     def test_empty_delete_and_rescan_skips_clear_and_still_rescans(self):
         suggestions = self.FakeSuggestions(installed=True)
