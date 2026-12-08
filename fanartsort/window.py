@@ -313,9 +313,6 @@ class MainWindow(Adw.ApplicationWindow):
 
         page = Adw.PreferencesPage()
         toolbar.set_content(page)
-        self._clip_toast_overlay = Adw.ToastOverlay()
-        self._clip_toast_overlay.set_child(toolbar)
-        dialog.set_child(self._clip_toast_overlay)
         self._clip_toolbar = toolbar
         self._clip_page = page
 
@@ -347,14 +344,14 @@ class MainWindow(Adw.ApplicationWindow):
         suggestions.add(self._clip_clear_row)
         page.add(suggestions)
 
-        filters = Adw.PreferencesGroup(title="Folder filters")
-        filters.set_description(
-            "CLIP skips excluded folders. Included folders re-enable a "
-            "subfolder that sits inside an excluded folder."
+        self._clip_folder_filters_row = self._make_clip_action_row(
+            "Folder filters",
+            "No folders excluded",
+            self._show_clip_folder_filters,
         )
-        self._clip_folder_filters_group = filters
-        page.add(filters)
-        self._rebuild_clip_folder_filters()
+        filters_group = Adw.PreferencesGroup()
+        filters_group.add(self._clip_folder_filters_row)
+        page.add(filters_group)
 
         model = Adw.PreferencesGroup(title="Model settings")
         self._clip_model_status_row = Adw.ActionRow(
@@ -419,7 +416,61 @@ class MainWindow(Adw.ApplicationWindow):
         cache.add(self._clip_cache_folder_row)
         page.add(cache)
 
+        navigation = Adw.NavigationView()
+        main_page = Adw.NavigationPage(child=toolbar, title="CLIP")
+        main_page.set_tag("main")
+        navigation.push(main_page)
+        self._clip_navigation = navigation
+        self._clip_folder_filters_page = (
+            self._build_clip_folder_filters_page()
+        )
+
+        self._clip_toast_overlay = Adw.ToastOverlay()
+        self._clip_toast_overlay.set_child(navigation)
+        dialog.set_child(self._clip_toast_overlay)
+
         self._apply_clip_dialog_geometry(dialog, toolbar)
+
+    def _build_clip_folder_filters_page(self) -> Adw.NavigationPage:
+        """Build the folder-filter subpage and populate its rows."""
+
+        toolbar = Adw.ToolbarView()
+        header = Adw.HeaderBar()
+        header.set_title_widget(Adw.WindowTitle(title="Folder filters"))
+        toolbar.add_top_bar(header)
+
+        page = Adw.PreferencesPage()
+        toolbar.set_content(page)
+
+        group = Adw.PreferencesGroup(title="Folder filters")
+        group.set_description(
+            "CLIP skips these folders when scanning and suggesting."
+        )
+        self._clip_folder_filters_group = group
+        page.add(group)
+        self._rebuild_clip_folder_filters()
+
+        navigation_page = Adw.NavigationPage(
+            child=toolbar, title="Folder filters"
+        )
+        navigation_page.set_tag("folder-filters")
+        return navigation_page
+
+    def _show_clip_folder_filters(self) -> None:
+        navigation = getattr(self, "_clip_navigation", None)
+        page = getattr(self, "_clip_folder_filters_page", None)
+        if navigation is None or page is None:
+            return
+        visible = getattr(navigation, "get_visible_page", None)
+        if callable(visible) and visible() is page:
+            return
+        stack = getattr(navigation, "get_navigation_stack", None)
+        if callable(stack) and any(
+            candidate is page for candidate in stack()
+        ):
+            return
+        self._rebuild_clip_folder_filters()
+        navigation.push(page)
 
     @staticmethod
     def _apply_clip_dialog_geometry(dialog, toolbar) -> None:
@@ -565,7 +616,9 @@ class MainWindow(Adw.ApplicationWindow):
 
         Adding an exclusion can grow it, and so can removing an inclusion
         that was the only thing allowing a subtree under an exclusion.
-        Adding an inclusion or removing an exclusion never grows it.
+        Removing an exclusion usually shrinks it, but the cascade also
+        removes that exclusion's exceptions: if another overlapping
+        exclusion still covers a removed exception, it becomes blocked.
         """
 
         old_excluded, old_included = before
@@ -616,96 +669,188 @@ class MainWindow(Adw.ApplicationWindow):
     def _rebuild_clip_folder_filters(self) -> None:
         """Rebuild the folder-filter rows from the persisted lists."""
 
+        excluded, included = self._clip_folder_filters()
+        self._update_clip_folder_filters_row(excluded)
+
         group = getattr(self, "_clip_folder_filters_group", None)
         if group is None:
             return
-        child = group.get_first_child()
-        while child is not None:
-            next_child = child.get_next_sibling()
-            group.remove(child)
-            child = next_child
+        if getattr(self, "_clip_folder_filter_rows_group", None) is group:
+            for row in getattr(self, "_clip_folder_filter_rows", ()):
+                group.remove(row)
 
+        rows = []
         action_rows = []
-        excluded, included = self._clip_folder_filters()
-        group.add(
-            self._make_clip_filter_header(
-                "Excluded folders",
-                "Destination folders inside these are skipped by CLIP "
-                "scanning and suggestions.",
+        if not excluded:
+            empty = Adw.ActionRow(title="No folders excluded")
+            empty.set_activatable(False)
+            empty.add_css_class("dim-label")
+            rows.append(empty)
+            group.add(empty)
+
+        exception_groups = {}
+        for candidate in included:
+            parent_index = None
+            parent_depth = -1
+            for index, folder in enumerate(excluded):
+                if not is_within(candidate, folder):
+                    continue
+                depth = len(folder.parts)
+                if depth > parent_depth:
+                    parent_index = index
+                    parent_depth = depth
+            if parent_index is not None:
+                exception_groups.setdefault(parent_index, []).append(
+                    candidate
+                )
+
+        for index, folder in enumerate(excluded):
+            title = folder.name or str(folder)
+            row = Adw.ActionRow(
+                title=title,
+                subtitle=self._shorten_home(str(folder)),
             )
-        )
-        for folder in excluded:
-            row = self._make_clip_filter_folder_row("exclude", folder)
+            row.set_activatable(False)
+
+            tooltip = f"Except a subfolder of {title}"
+            except_button = Gtk.Button(label="+ Except")
+            except_button.add_css_class("flat")
+            except_button.set_tooltip_text(tooltip)
+            self._set_accessible_label(except_button, tooltip)
+            choose_exception = self._choose_clip_exception_folder
+            except_button.connect(
+                "clicked",
+                lambda _button, target=folder: choose_exception(target),
+            )
+            row.add_suffix(except_button)
+            row.add_suffix(
+                self._make_clip_filter_remove_button(
+                    f"Stop excluding {folder}",
+                    lambda target=folder: self._remove_clip_filter_folder(
+                        "exclude", target
+                    ),
+                )
+            )
             action_rows.append(row)
+            rows.append(row)
             group.add(row)
-        add_excluded = self._make_clip_action_row(
-            "Add folder…",
+
+            for candidate in exception_groups.get(index, ()):
+                candidate_title = candidate.name or str(candidate)
+                child_row = Adw.ActionRow(
+                    title=candidate_title,
+                    subtitle=self._shorten_home(str(candidate)),
+                )
+                child_row.set_activatable(False)
+                spacer = Gtk.Box()
+                spacer.set_size_request(14, -1)
+                child_row.add_prefix(spacer)
+                remove_exception = self._remove_clip_filter_folder
+                child_row.add_suffix(
+                    self._make_clip_filter_remove_button(
+                        f"Stop excepting {candidate}",
+                        lambda target=candidate: remove_exception(
+                            "include", target
+                        ),
+                    )
+                )
+                action_rows.append(child_row)
+                rows.append(child_row)
+                group.add(child_row)
+
+        add_row = self._make_clip_action_row(
+            "Exclude folder…",
             "Block a destination folder from CLIP scanning and suggestions.",
             lambda: self._choose_clip_filter_folder("exclude"),
         )
-        action_rows.append(add_excluded)
-        group.add(add_excluded)
+        action_rows.append(add_row)
+        rows.append(add_row)
+        group.add(add_row)
 
-        group.add(
-            self._make_clip_filter_header(
-                "Included folders",
-                "Re-enable a destination subfolder inside an excluded "
-                "folder. This only overrides an exclusion; it does not hide "
-                "other folders.",
-            )
-        )
-        for folder in included:
-            row = self._make_clip_filter_folder_row("include", folder)
-            action_rows.append(row)
-            group.add(row)
-        add_included = self._make_clip_action_row(
-            "Add folder…",
-            "Re-enable a destination subfolder that is inside an excluded "
-            "folder.",
-            lambda: self._choose_clip_filter_folder("include"),
-        )
-        action_rows.append(add_included)
-        group.add(add_included)
-
+        self._clip_folder_filter_rows = rows
+        self._clip_folder_filter_rows_group = group
         self._clip_filter_action_rows = action_rows
         sensitive = not bool(
             getattr(self, "_clip_maintenance_running", False)
         )
         for row in action_rows:
             row.set_sensitive(sensitive)
-        self._sync_clip_dialog_height()
+
+    def _update_clip_folder_filters_row(
+        self, excluded: tuple[Path, ...]
+    ) -> None:
+        row = getattr(self, "_clip_folder_filters_row", None)
+        if row is None:
+            return
+        count = len(excluded)
+        if count == 0:
+            row.set_subtitle("No folders excluded")
+        elif count == 1:
+            row.set_subtitle("1 folder excluded")
+        else:
+            row.set_subtitle(f"{count} folders excluded")
 
     @staticmethod
-    def _make_clip_filter_header(title: str, subtitle: str) -> Adw.ActionRow:
-        row = Adw.ActionRow(title=title, subtitle=subtitle)
-        row.set_activatable(False)
-        return row
+    def _shorten_home(path_str: str) -> str:
+        """Replace a resolved leading home directory with ``~``."""
 
-    def _make_clip_filter_folder_row(
-        self, kind: str, folder: Path
-    ) -> Adw.ActionRow:
-        self._clip_filter_attribute(kind)
-        row = Adw.ActionRow(
-            title=folder.name or str(folder), subtitle=str(folder)
-        )
-        row.set_activatable(False)
-        if kind == "exclude":
-            tooltip = f"Stop excluding {folder}"
-        else:
-            tooltip = f"Stop including {folder}"
+        try:
+            home = str(resolve_path(Path.home())).rstrip("/")
+        except (OSError, RuntimeError, ValueError):
+            return path_str
+        if not home:
+            return path_str
+        if path_str == home:
+            return "~"
+        prefix = home + "/"
+        if path_str.startswith(prefix):
+            return "~/" + path_str[len(prefix):]
+        return path_str
+
+    @staticmethod
+    def _make_clip_filter_remove_button(
+        tooltip: str, handler
+    ) -> Gtk.Button:
         button = Gtk.Button(icon_name="user-trash-symbolic")
         button.add_css_class("flat")
         button.add_css_class("error")
         button.set_tooltip_text(tooltip)
-        self._set_accessible_label(button, tooltip)
-        button.connect(
-            "clicked",
-            lambda _button, target=folder: self._remove_clip_filter_folder(
-                kind, target
+        MainWindow._set_accessible_label(button, tooltip)
+        button.connect("clicked", lambda _button: handler())
+        return button
+
+    def _choose_clip_exception_folder(self, excluded: Path) -> None:
+        excluded = resolve_path(Path(excluded))
+        name = excluded.name or str(excluded)
+        dialog = Gtk.FileDialog(
+            title=f"Choose a subfolder to except in {name}", modal=True
+        )
+        dialog.set_initial_folder(Gio.File.new_for_path(str(excluded)))
+        dialog.select_folder(
+            self,
+            None,
+            lambda dialog, result: self._on_clip_exception_folder_chosen(
+                excluded, dialog, result
             ),
         )
-        row.add_suffix(button)
-        return row
+
+    def _on_clip_exception_folder_chosen(
+        self, excluded: Path, dialog: Gtk.FileDialog, result
+    ) -> None:
+        try:
+            gfile = dialog.select_folder_finish(result)
+        except GLib.Error:
+            return
+        path = gfile.get_path() if gfile is not None else None
+        if not path:
+            return
+        excluded = resolve_path(Path(excluded))
+        chosen = resolve_path(Path(path).expanduser())
+        if chosen == excluded or not is_within(chosen, excluded):
+            name = excluded.name or str(excluded)
+            self._toast(f"Choose a folder inside {name}")
+            return
+        self._add_clip_filter_folder("include", chosen)
 
     def _choose_clip_filter_folder(self, kind: str) -> None:
         self._clip_filter_attribute(kind)
@@ -770,13 +915,18 @@ class MainWindow(Adw.ApplicationWindow):
     def _remove_clip_filter_folder(
         self, kind: str, folder: Path
     ) -> None:
-        """Remove *folder* from one filter list and rescan."""
+        """Remove *folder* from one filter list and rescan.
+
+        Removing an exclusion also removes every exception nested under it
+        in the same settings update.
+        """
 
         if self._clip_filter_busy():
             self._toast("Wait for CLIP maintenance to finish.")
             return
         attribute = self._clip_filter_attribute(kind)
-        target = str(resolve_path(Path(folder)))
+        resolved = resolve_path(Path(folder))
+        target = str(resolved)
         current = list(getattr(self._settings, attribute, ()))
         values = [
             value
@@ -786,7 +936,24 @@ class MainWindow(Adw.ApplicationWindow):
         if len(values) == len(current):
             return
         before = self._clip_folder_filters()
-        self._set_clip_filter_folders(kind, values)
+        if kind == "exclude":
+            included = list(
+                getattr(self._settings, "clip_include_folders", ())
+            )
+            exceptions = [
+                value
+                for value in included
+                if not is_within(resolve_path(Path(value)), resolved)
+            ]
+            self._settings = replace(
+                self._settings,
+                clip_exclude_folders=tuple(values),
+                clip_include_folders=tuple(exceptions),
+            )
+            self._save_preferences()
+            self._rebuild_clip_folder_filters()
+        else:
+            self._set_clip_filter_folders(kind, values)
         after = self._clip_folder_filters()
         if self._clip_blocked_folders_grew(before, after):
             self._purge_clip_blocked_cache()
@@ -869,6 +1036,9 @@ class MainWindow(Adw.ApplicationWindow):
     def _on_clip_clicked(self, _button: Gtk.Button) -> None:
         self._refresh_clip_dialog()
         self._request_cache_stats()
+        navigation = getattr(self, "_clip_navigation", None)
+        if navigation is not None:
+            navigation.pop_to_tag("main")
         self._clip_page.scroll_to_top()
         self._clip_dialog.present(self)
         # Some preference rows only reach their final height once the
@@ -955,6 +1125,11 @@ class MainWindow(Adw.ApplicationWindow):
         self._clip_cache_folder_row.set_sensitive(not maintenance)
         for row in getattr(self, "_clip_filter_action_rows", ()):
             row.set_sensitive(not maintenance)
+        folder_filters_row = getattr(
+            self, "_clip_folder_filters_row", None
+        )
+        if folder_filters_row is not None:
+            folder_filters_row.set_sensitive(not maintenance)
 
         self._refresh_clip_download_progress()
 
