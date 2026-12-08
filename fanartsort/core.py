@@ -54,21 +54,6 @@ def natural_key(name: str) -> tuple:
     return tuple(key)
 
 
-def resolve_path(path: Path) -> Path:
-    """Resolve *path* for comparisons, tolerating filesystem errors.
-
-    Missing paths are still resolved (non-strict), but a symlink loop, an
-    unavailable mount, or an unusable path can raise ``OSError``,
-    ``RuntimeError`` or ``ValueError``.  In that case the original path is
-    returned so the caller can keep comparing what it knows.
-    """
-
-    try:
-        return Path(path).resolve()
-    except (OSError, RuntimeError, ValueError):
-        return Path(path)
-
-
 def is_image(path: Path) -> bool:
     """True for a visible file with a supported image extension."""
 

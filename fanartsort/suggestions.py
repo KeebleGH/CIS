@@ -26,7 +26,6 @@ from pathlib import Path
 from typing import Callable, Sequence
 
 from . import ml_env
-from .core import resolve_path
 from .model_catalog import ModelSpec, default_embedder, human_size
 from .model_store import DownloadCancelled, DownloadProgress, ModelStore
 
@@ -125,8 +124,6 @@ class _ScanRequest:
     upcoming: tuple[Path, ...]
     folders: tuple[Path, ...]
     recursive: bool
-    include_cached: bool = False
-    exclude_folders: tuple[Path, ...] = ()
 
 
 def _create_embedder(model_dir: Path, spec: ModelSpec) -> object:
@@ -227,19 +224,14 @@ class SuggestionController:
         upcoming: Sequence[Path] = (),
         folders: Sequence[Path],
         recursive: bool = True,
-        include_cached: bool = False,
-        exclude_folders: Sequence[Path] = (),
     ) -> bool:
         """Request suggestions for *query*.
 
         The request is remembered while the model downloads or loads, then
         the scan starts automatically.  Replacing the request cancels any
-        scan that is still running.  With *include_cached* the scan also
-        suggests leaf folders from the whole embedding cache, excluding the
-        source subtree, its ancestors, *exclude_folders* and their ancestors.
-        Returns ``False`` when the controller is closed or destructive
-        maintenance is active; in that case the request is ignored rather
-        than allowed to start a scan.
+        scan that is still running.  Returns ``False`` when the controller is
+        closed or destructive maintenance is active; in that case the request
+        is ignored rather than allowed to start a scan.
         """
 
         request = _ScanRequest(
@@ -247,8 +239,6 @@ class SuggestionController:
             upcoming=tuple(Path(path) for path in upcoming),
             folders=tuple(Path(folder) for folder in folders),
             recursive=bool(recursive),
-            include_cached=bool(include_cached),
-            exclude_folders=tuple(Path(folder) for folder in exclude_folders),
         )
         with self._lock:
             if self._closed or self._maintenance:
@@ -538,66 +528,7 @@ class SuggestionController:
     def prune_cache(self) -> int:
         """Remove stale cache entries and return how many disappeared."""
 
-        try:
-            removed = self._cache_or_default().prune(self._spec.id)
-        except Exception:
-            # A partial prune can leave the memoized corpus stale.
-            self.invalidate_cache_corpus()
-            raise
-        if removed:
-            self.invalidate_cache_corpus()
-        return removed
-
-    def invalidate_cache_corpus(self) -> None:
-        """Forget the engine's memoized whole-cache corpus, if one exists."""
-
-        with self._lock:
-            engine = self._engine
-        if engine is None:
-            return
-        invalidate = getattr(engine, "invalidate_cache_corpus", None)
-        if not callable(invalidate):
-            return
-        try:
-            invalidate()
-        except Exception as exc:  # noqa: BLE001 - cache hints are best effort
-            ml_env.log(f"cannot invalidate cache corpus: {exc}")
-
-    def relocate_cached_image(
-        self, source: Path, destination: Path
-    ) -> bool:
-        """Move one image's cache entry after the UI moved the file.
-
-        Returns ``True`` when a usable entry was relocated.  Every failure
-        (missing entry, unreadable cache, disappearing destination) is
-        swallowed so a move can never fail because of CLIP bookkeeping.
-        """
-
-        try:
-            cache = self._cache_or_default()
-            relocate = getattr(cache, "relocate", None)
-            if not callable(relocate):
-                return False
-            vector = relocate(
-                self._spec.id, Path(source), Path(destination)
-            )
-            if vector is None:
-                return False
-            with self._lock:
-                engine = self._engine
-            if engine is not None:
-                note = getattr(engine, "note_relocated_image", None)
-                if callable(note):
-                    try:
-                        note(Path(source), Path(destination), vector)
-                    except Exception as exc:  # noqa: BLE001 - best effort
-                        ml_env.log(f"cannot update cache corpus memo: {exc}")
-                else:
-                    self.invalidate_cache_corpus()
-            return True
-        except Exception as exc:  # noqa: BLE001 - never crash a move
-            ml_env.log(f"cannot relocate cached image: {exc}")
-            return False
+        return self._cache_or_default().prune(self._spec.id)
 
     def clear_cache(self) -> None:
         """Stop the current scan, then clear this model's embedding cache.
@@ -619,8 +550,6 @@ class SuggestionController:
             self._stop_scan(engine)
             cache.clear(self._spec.id)
         finally:
-            # Even a partially failed clear makes the memoized corpus stale.
-            self.invalidate_cache_corpus()
             with self._lock:
                 self._maintenance = False
 
@@ -1028,26 +957,12 @@ class SuggestionController:
                     or self._active_request is not request
                 ):
                     return
-                if request.include_cached:
-                    engine.start(
-                        request.query,
-                        upcoming=request.upcoming,
-                        folders=request.folders,
-                        recursive=request.recursive,
-                        include_cached=True,
-                        exclude_folders=request.exclude_folders,
-                    )
-                else:
-                    # Keep the pre-feature call shape when whole-cache
-                    # suggestions are off.  Besides matching the old request
-                    # exactly, this keeps injected test engines written
-                    # against the old signature working.
-                    engine.start(
-                        request.query,
-                        upcoming=request.upcoming,
-                        folders=request.folders,
-                        recursive=request.recursive,
-                    )
+                engine.start(
+                    request.query,
+                    upcoming=request.upcoming,
+                    folders=request.folders,
+                    recursive=request.recursive,
+                )
                 self._active_request = request
         except Exception as exc:  # noqa: BLE001 - surfaced as a UI state
             with self._lock:
@@ -1063,55 +978,6 @@ class SuggestionController:
                 request=request,
             )
 
-    @staticmethod
-    def _snapshot_folders_allowed(
-        request: _ScanRequest, raw_matches: Sequence[object]
-    ) -> bool:
-        """Reject folders that the current request may not suggest."""
-
-        if not request.include_cached:
-            allowed_folders = set(request.folders)
-            for match in raw_matches:
-                match_folder = getattr(match, "folder", None)
-                if match_folder is None:
-                    return False
-                try:
-                    match_path = Path(match_folder)
-                except (TypeError, ValueError):
-                    return False
-                if match_path not in allowed_folders:
-                    return False
-            return True
-
-        source = resolve_path(request.query.parent)
-        query_path = resolve_path(request.query)
-        excluded = [
-            resolve_path(folder) for folder in request.exclude_folders
-        ]
-        for match in raw_matches:
-            match_folder = getattr(match, "folder", None)
-            if match_folder is None:
-                return False
-            try:
-                folder = Path(match_folder).resolve()
-            except (TypeError, ValueError, OSError, RuntimeError):
-                return False
-            # The query image itself is not a folder candidate.
-            if folder == query_path:
-                return False
-            # The source folder and its whole subtree.
-            if folder == source or source in folder.parents:
-                return False
-            # Every ancestor of the source folder.
-            if folder in source.parents:
-                return False
-            # The destination root(s) and their ancestors.  Descendants are
-            # allowed.
-            for root in excluded:
-                if folder == root or folder in root.parents:
-                    return False
-        return True
-
     def _on_snapshot(self, snapshot: object) -> None:
         with self._lock:
             if self._closed:
@@ -1125,35 +991,29 @@ class SuggestionController:
             return
 
         snapshot_query = getattr(snapshot, "query", None)
-        if snapshot_query is None:
-            return
-        try:
-            snapshot_query_path = Path(snapshot_query)
-        except (TypeError, ValueError):
-            return
-        if snapshot_query_path != request.query:
+        if snapshot_query is None or Path(snapshot_query) != request.query:
             # A scan for an older image or destination is stale.
             return
 
-        try:
-            raw_matches = tuple(
-                getattr(snapshot, "matches", ()) or ()
-            )[:SUGGESTION_LIMIT]
-        except TypeError:
-            return
-        if not self._snapshot_folders_allowed(request, raw_matches):
-            # The old scan ranked a folder that is no longer a destination
-            # (or returned malformed data).
-            return
+        raw_matches = tuple(getattr(snapshot, "matches", ()) or ())[
+            :SUGGESTION_LIMIT
+        ]
+        allowed_folders = set(request.folders)
+        for match in raw_matches:
+            match_folder = getattr(match, "folder", None)
+            if (
+                match_folder is None
+                or Path(match_folder) not in allowed_folders
+            ):
+                # The old scan ranked a folder that is no longer a
+                # destination (or returned malformed data).
+                return
 
         coverage = getattr(snapshot, "coverage", None)
-        try:
-            embedded = int(getattr(coverage, "embedded", 0) or 0)
-            total = int(getattr(coverage, "total", 0) or 0)
-            complete = bool(getattr(coverage, "complete", False))
-            errors = tuple(getattr(coverage, "errors", ()) or ())
-        except (TypeError, ValueError):
-            return
+        embedded = int(getattr(coverage, "embedded", 0) or 0)
+        total = int(getattr(coverage, "total", 0) or 0)
+        complete = bool(getattr(coverage, "complete", False))
+        errors = tuple(getattr(coverage, "errors", ()) or ())
         query_error = getattr(snapshot, "query_error", None)
 
         if query_error is not None:
@@ -1175,30 +1035,20 @@ class SuggestionController:
             )
             return
 
-        matches = []
-        try:
-            for match in raw_matches:
-                matches.append(
-                    SuggestionMatch(
-                        folder=Path(match.folder),
-                        score=float(match.score),
-                        best_image=(
-                            Path(match.best_image)
-                            if getattr(match, "best_image", None) is not None
-                            else None
-                        ),
-                        best_score=float(
-                            getattr(match, "best_score", 0.0)
-                        ),
-                        image_count=int(
-                            getattr(match, "image_count", 0) or 0
-                        ),
-                    )
-                )
-        except (AttributeError, TypeError, ValueError):
-            # A malformed match must be ignored rather than kill the worker.
-            return
-        matches = tuple(matches)
+        matches = tuple(
+            SuggestionMatch(
+                folder=Path(match.folder),
+                score=float(match.score),
+                best_image=(
+                    Path(match.best_image)
+                    if getattr(match, "best_image", None) is not None
+                    else None
+                ),
+                best_score=float(getattr(match, "best_score", 0.0)),
+                image_count=int(getattr(match, "image_count", 0) or 0),
+            )
+            for match in raw_matches
+        )
 
         if complete:
             phase = PHASE_READY

@@ -20,7 +20,6 @@ time and lists the character folders in your collection. Click a folder to move
 the image there and advance to the next one.
 
 - **Suggested folders:** with CLIP enabled, the five closest folders appear at the top.
-- **All folders toggle:** in the *Suggested folders* header, also suggest nested folders and folders elsewhere in the CLIP cache.
 - **Search or create:** type to filter; press `Enter` to move to a unique match or create the typed folder.
 - **Skip:** leave an image for later.
 - **Remove Photo:** send it to the system trash.
@@ -90,15 +89,6 @@ sidebar. Everything runs locally — images are never uploaded.
 Each folder is scored by the average cosine similarity of its 10 closest
 images. A folder with several consistent images gives better suggestions than
 one with a couple of random pictures. Manual sorting works without CLIP.
-
-Turn on **All folders** in the *Suggested folders* header to widen suggestions
-beyond the destination root's top-level folders. Every folder inside the
-destination tree that directly contains images becomes its own candidate at any
-depth, and leaf folders already in the embedding cache are included too. Nested
-and external suggestions show a dim parent path, and clicking one moves the
-image into that exact folder. The choice is remembered between runs. This is
-useful when, for example, you sort a `Twitter` download folder while your art
-lives in `gachiakuta/Tamsy` elsewhere in the cache.
 
 To enable it:
 
