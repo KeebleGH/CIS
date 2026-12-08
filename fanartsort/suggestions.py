@@ -125,8 +125,6 @@ class _ScanRequest:
     upcoming: tuple[Path, ...]
     folders: tuple[Path, ...]
     recursive: bool
-    include_cached: bool = False
-    exclude_folders: tuple[Path, ...] = ()
 
 
 def _create_embedder(model_dir: Path, spec: ModelSpec) -> object:
@@ -227,19 +225,17 @@ class SuggestionController:
         upcoming: Sequence[Path] = (),
         folders: Sequence[Path],
         recursive: bool = True,
-        include_cached: bool = False,
-        exclude_folders: Sequence[Path] = (),
     ) -> bool:
         """Request suggestions for *query*.
 
         The request is remembered while the model downloads or loads, then
         the scan starts automatically.  Replacing the request cancels any
-        scan that is still running.  With *include_cached* the scan also
-        suggests leaf folders from the whole embedding cache, excluding the
-        source subtree, its ancestors, *exclude_folders* and their ancestors.
-        Returns ``False`` when the controller is closed or destructive
-        maintenance is active; in that case the request is ignored rather
-        than allowed to start a scan.
+        scan that is still running.  Suggestions always come from the given
+        destination *folders* (recursively when *recursive* is true); folders
+        elsewhere, including other entries in the embedding cache, are never
+        suggested.  Returns ``False`` when the controller is closed or
+        destructive maintenance is active; in that case the request is
+        ignored rather than allowed to start a scan.
         """
 
         request = _ScanRequest(
@@ -247,8 +243,6 @@ class SuggestionController:
             upcoming=tuple(Path(path) for path in upcoming),
             folders=tuple(Path(folder) for folder in folders),
             recursive=bool(recursive),
-            include_cached=bool(include_cached),
-            exclude_folders=tuple(Path(folder) for folder in exclude_folders),
         )
         with self._lock:
             if self._closed or self._maintenance:
@@ -538,30 +532,7 @@ class SuggestionController:
     def prune_cache(self) -> int:
         """Remove stale cache entries and return how many disappeared."""
 
-        try:
-            removed = self._cache_or_default().prune(self._spec.id)
-        except Exception:
-            # A partial prune can leave the memoized corpus stale.
-            self.invalidate_cache_corpus()
-            raise
-        if removed:
-            self.invalidate_cache_corpus()
-        return removed
-
-    def invalidate_cache_corpus(self) -> None:
-        """Forget the engine's memoized whole-cache corpus, if one exists."""
-
-        with self._lock:
-            engine = self._engine
-        if engine is None:
-            return
-        invalidate = getattr(engine, "invalidate_cache_corpus", None)
-        if not callable(invalidate):
-            return
-        try:
-            invalidate()
-        except Exception as exc:  # noqa: BLE001 - cache hints are best effort
-            ml_env.log(f"cannot invalidate cache corpus: {exc}")
+        return self._cache_or_default().prune(self._spec.id)
 
     def relocate_cached_image(
         self, source: Path, destination: Path
@@ -581,20 +552,7 @@ class SuggestionController:
             vector = relocate(
                 self._spec.id, Path(source), Path(destination)
             )
-            if vector is None:
-                return False
-            with self._lock:
-                engine = self._engine
-            if engine is not None:
-                note = getattr(engine, "note_relocated_image", None)
-                if callable(note):
-                    try:
-                        note(Path(source), Path(destination), vector)
-                    except Exception as exc:  # noqa: BLE001 - best effort
-                        ml_env.log(f"cannot update cache corpus memo: {exc}")
-                else:
-                    self.invalidate_cache_corpus()
-            return True
+            return vector is not None
         except Exception as exc:  # noqa: BLE001 - never crash a move
             ml_env.log(f"cannot relocate cached image: {exc}")
             return False
@@ -619,8 +577,6 @@ class SuggestionController:
             self._stop_scan(engine)
             cache.clear(self._spec.id)
         finally:
-            # Even a partially failed clear makes the memoized corpus stale.
-            self.invalidate_cache_corpus()
             with self._lock:
                 self._maintenance = False
 
@@ -1028,26 +984,12 @@ class SuggestionController:
                     or self._active_request is not request
                 ):
                     return
-                if request.include_cached:
-                    engine.start(
-                        request.query,
-                        upcoming=request.upcoming,
-                        folders=request.folders,
-                        recursive=request.recursive,
-                        include_cached=True,
-                        exclude_folders=request.exclude_folders,
-                    )
-                else:
-                    # Keep the pre-feature call shape when whole-cache
-                    # suggestions are off.  Besides matching the old request
-                    # exactly, this keeps injected test engines written
-                    # against the old signature working.
-                    engine.start(
-                        request.query,
-                        upcoming=request.upcoming,
-                        folders=request.folders,
-                        recursive=request.recursive,
-                    )
+                engine.start(
+                    request.query,
+                    upcoming=request.upcoming,
+                    folders=request.folders,
+                    recursive=request.recursive,
+                )
                 self._active_request = request
         except Exception as exc:  # noqa: BLE001 - surfaced as a UI state
             with self._lock:
@@ -1069,24 +1011,10 @@ class SuggestionController:
     ) -> bool:
         """Reject folders that the current request may not suggest."""
 
-        if not request.include_cached:
-            allowed_folders = set(request.folders)
-            for match in raw_matches:
-                match_folder = getattr(match, "folder", None)
-                if match_folder is None:
-                    return False
-                try:
-                    match_path = Path(match_folder)
-                except (TypeError, ValueError):
-                    return False
-                if match_path not in allowed_folders:
-                    return False
-            return True
-
         source = resolve_path(request.query.parent)
         query_path = resolve_path(request.query)
-        excluded = [
-            resolve_path(folder) for folder in request.exclude_folders
+        allowed_roots = [
+            resolve_path(folder) for folder in request.folders
         ]
         for match in raw_matches:
             match_folder = getattr(match, "folder", None)
@@ -1105,11 +1033,13 @@ class SuggestionController:
             # Every ancestor of the source folder.
             if folder in source.parents:
                 return False
-            # The destination root(s) and their ancestors.  Descendants are
-            # allowed.
-            for root in excluded:
-                if folder == root or folder in root.parents:
-                    return False
+            # Only the requested destination trees are eligible.  A folder
+            # from elsewhere in the embedding cache must never be suggested.
+            if not any(
+                folder == root or root in folder.parents
+                for root in allowed_roots
+            ):
+                return False
         return True
 
     def _on_snapshot(self, snapshot: object) -> None:

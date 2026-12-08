@@ -1,7 +1,6 @@
 import json
 import os
 import tempfile
-import threading
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -84,81 +83,6 @@ class EmbeddingCacheTests(unittest.TestCase):
         path.write_bytes(b"not a numpy file")
         self.assertIsNone(self.cache.load("clip-vit-b32", self.image))
 
-    def test_cached_folders_groups_by_immediate_parent(self):
-        first = self.image
-        nested = Path(self.temp.name) / "nested" / "deeper.jpg"
-        nested.parent.mkdir()
-        nested.write_bytes(b"nested")
-        other = Path(self.temp.name) / "other.jpg"
-        other.write_bytes(b"other")
-        self.cache.store("clip-vit-b32", first, np.array([1.0, 0.0]))
-        self.cache.store("clip-vit-b32", nested, np.array([0.0, 1.0]))
-        self.cache.store("clip-vit-b32", other, np.array([3.0, 4.0]))
-
-        folders = self.cache.cached_folders("clip-vit-b32")
-
-        self.assertEqual(
-            set(folders),
-            {first.parent.resolve(), nested.parent.resolve()},
-        )
-        self.assertEqual(
-            set(folders[first.parent.resolve()]),
-            {first.resolve(), other.resolve()},
-        )
-        self.assertEqual(
-            set(folders[nested.parent.resolve()]), {nested.resolve()}
-        )
-        np.testing.assert_allclose(
-            folders[first.parent.resolve()][first.resolve()],
-            [1.0, 0.0],
-            atol=1e-6,
-        )
-        np.testing.assert_allclose(
-            folders[nested.parent.resolve()][nested.resolve()],
-            [0.0, 1.0],
-            atol=1e-6,
-        )
-
-    def test_cached_folders_skips_missing_stale_and_corrupt_entries(self):
-        valid = self.image
-        missing = Path(self.temp.name) / "missing.jpg"
-        missing.write_bytes(b"missing")
-        stale = Path(self.temp.name) / "stale.jpg"
-        stale.write_bytes(b"stale")
-        corrupt = Path(self.temp.name) / "corrupt.jpg"
-        corrupt.write_bytes(b"corrupt")
-        for path in (valid, missing, stale, corrupt):
-            self.cache.store(
-                "clip-vit-b32", path, np.array([1.0, 0.0])
-            )
-        missing.unlink()
-        stale.write_bytes(b"changed payload")
-        self.cache.path_for("clip-vit-b32", corrupt).write_bytes(
-            b"not a numpy file"
-        )
-
-        folders = self.cache.cached_folders("clip-vit-b32")
-
-        images = {
-            path
-            for entries in folders.values()
-            for path in entries
-        }
-        self.assertEqual(images, {valid.resolve()})
-
-    def test_cached_folders_honours_cancel(self):
-        self.cache.store("clip-vit-b32", self.image, np.array([1.0, 0.0]))
-        cancel = threading.Event()
-        cancel.set()
-        with self.assertRaises(InterruptedError):
-            self.cache.cached_folders("clip-vit-b32", cancel=cancel)
-
-    def test_cached_folders_honours_cancel_with_an_empty_cache(self):
-        cancel = threading.Event()
-        cancel.set()
-        with self.assertRaises(InterruptedError):
-            self.cache.cached_folders("missing-model", cancel=cancel)
-
     def _rewrite_sidecar(self, image_path, **changes):
         sidecar = self.cache.path_for(
             "clip-vit-b32", image_path
@@ -168,26 +92,10 @@ class EmbeddingCacheTests(unittest.TestCase):
         sidecar.write_text(json.dumps(metadata), encoding="utf-8")
         return sidecar
 
-    def test_cached_folders_skips_hidden_images(self):
-        hidden = Path(self.temp.name) / ".hidden.jpg"
-        hidden.write_bytes(b"hidden")
-        self.cache.store("clip-vit-b32", hidden, np.array([1.0, 0.0]))
-
-        self.assertEqual(self.cache.cached_folders("clip-vit-b32"), {})
-
-    def test_cached_folders_skips_hidden_folders(self):
-        hidden = Path(self.temp.name) / ".hidden" / "image.jpg"
-        hidden.parent.mkdir()
-        hidden.write_bytes(b"hidden")
-        self.cache.store("clip-vit-b32", hidden, np.array([1.0, 0.0]))
-
-        self.assertEqual(self.cache.cached_folders("clip-vit-b32"), {})
-
     def test_unusable_recorded_path_is_a_miss_not_a_crash(self):
         self.cache.store("clip-vit-b32", self.image, np.array([1.0, 0.0]))
         self._rewrite_sidecar(self.image, path="/tmp/unusable\0image.jpg")
 
-        self.assertEqual(self.cache.cached_folders("clip-vit-b32"), {})
         self.assertIsNone(
             self.cache.load(
                 "clip-vit-b32", Path("/tmp/unusable\0image.jpg")
@@ -195,7 +103,7 @@ class EmbeddingCacheTests(unittest.TestCase):
         )
         self.assertEqual(self.cache.prune("clip-vit-b32"), 1)
 
-    def test_cached_folders_rejects_noncanonical_path_aliases(self):
+    def test_prune_removes_noncanonical_path_aliases(self):
         self.cache.store("clip-vit-b32", self.image, np.array([1.0, 0.0]))
         alias = str(
             self.image.parent
@@ -205,7 +113,6 @@ class EmbeddingCacheTests(unittest.TestCase):
         )
         self._rewrite_sidecar(self.image, path=alias)
 
-        self.assertEqual(self.cache.cached_folders("clip-vit-b32"), {})
         self.assertEqual(self.cache.prune("clip-vit-b32"), 1)
 
     def test_prune_removes_sidecars_that_do_not_match_their_key(self):
@@ -214,7 +121,6 @@ class EmbeddingCacheTests(unittest.TestCase):
         other.write_bytes(b"other")
         self._rewrite_sidecar(self.image, path=str(other.resolve()))
 
-        self.assertEqual(self.cache.cached_folders("clip-vit-b32"), {})
         self.assertEqual(self.cache.prune("clip-vit-b32"), 1)
 
     def test_deeply_nested_sidecar_json_is_skipped_and_pruned(self):
@@ -223,7 +129,6 @@ class EmbeddingCacheTests(unittest.TestCase):
         bad = model_dir / "bad.json"
         bad.write_text("[" * 2000 + "]" * 2000, encoding="utf-8")
 
-        self.assertEqual(self.cache.cached_folders("clip-vit-b32"), {})
         self.assertEqual(self.cache.prune("clip-vit-b32"), 1)
         self.assertFalse(bad.exists())
 
@@ -231,7 +136,6 @@ class EmbeddingCacheTests(unittest.TestCase):
         self.cache.store("clip-vit-b32", self.image, np.array([1.0, 0.0]))
         self._rewrite_sidecar(self.image, dim=3)
 
-        self.assertEqual(self.cache.cached_folders("clip-vit-b32"), {})
         self.assertIsNone(self.cache.load("clip-vit-b32", self.image))
 
     def test_relocate_source_equals_destination_keeps_the_entry(self):
@@ -350,6 +254,15 @@ class EmbeddingCacheTests(unittest.TestCase):
         self.assertEqual(self.cache.prune("clip-vit-b32"), 1)
         self.assertEqual(
             list((self.root / "clip-vit-b32").glob("*")), []
+        )
+
+    def test_prune_removes_entries_when_the_source_size_changes(self):
+        self.cache.store("clip-vit-b32", self.image, np.array([1.0, 0.0]))
+        self.image.write_bytes(b"a different, longer payload")
+
+        self.assertEqual(self.cache.prune("clip-vit-b32"), 1)
+        self.assertFalse(
+            self.cache.path_for("clip-vit-b32", self.image).exists()
         )
 
     def test_prune_keeps_current_entries(self):

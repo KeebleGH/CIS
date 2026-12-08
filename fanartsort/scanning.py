@@ -5,19 +5,19 @@ The scanner works in two phases:
 1. **Query window** - embed the current image first, then the next two images
    in the source folder.  This makes the current comparison available quickly
    and warms the cache for the next couple of images the user will see.
-2. **Corpus scan** - walk every destination folder recursively and embed its
-   images in batches of at most ``buffer_size`` (3 by default).  Images are
-   ordered round-robin across folders so the first batches cover several
-   folders.  The scan publishes snapshots as it progresses, so callers can
-   show partial results instead of waiting for the whole corpus.
+2. **Corpus scan** - walk the destination folders recursively and rank every
+   folder that directly contains images ("leaf" folders) on those images
+   alone.  Images are embedded in batches of at most ``buffer_size`` (3 by
+   default), ordered round-robin across folders so the first batches cover
+   several folders.  The scan publishes snapshots as it progresses, so callers
+   can show partial results instead of waiting for the whole corpus.
+
+Candidates always come from the requested destination folders.  Folders
+elsewhere on disk - even when their images are already in the embedding cache
+- are never suggested.
 
 Only one worker thread runs per scan.  A new scan cancels the previous one;
 embeddings written by the old scan remain in the cache and are reused.
-
-With ``include_cached`` the scan switches to leaf-only candidates: every
-folder that directly contains images is ranked on those images alone, and
-leaf folders already present in the embedding cache are added without walking
-or re-embedding them.
 """
 
 from __future__ import annotations
@@ -130,20 +130,13 @@ class _ScanJob:
         upcoming: Sequence[Path],
         folders: Sequence[Path],
         recursive: bool,
-        include_cached: bool = False,
-        exclude_folders: Sequence[Path] = (),
     ) -> None:
         self.engine = engine
         self.query = Path(query)
         self.upcoming = [Path(path) for path in upcoming]
         self.folders = [Path(folder) for folder in folders]
         self.recursive = recursive
-        self.include_cached = bool(include_cached)
-        self.exclude_folders = [Path(folder) for folder in exclude_folders]
         self.source_folder = resolve_path(self.query.parent)
-        self._excluded_roots = [
-            resolve_path(folder) for folder in self.exclude_folders
-        ]
 
         self.cancel_event = threading.Event()
         self.thread = threading.Thread(
@@ -176,11 +169,6 @@ class _ScanJob:
         # Parent folders of the source folder.
         if folder in self.source_folder.parents:
             return True
-        # The configured destination root(s) and their ancestors.  Their
-        # descendants remain eligible.
-        for root in self._excluded_roots:
-            if folder == root or folder in root.parents:
-                return True
         return False
 
     # -- Control ----------------------------------------------------------
@@ -330,17 +318,61 @@ class _ScanJob:
             self.snapshot = snapshot
         self.engine._publish(self, snapshot)
 
-    # -- Corpus strategies ------------------------------------------------
+    # -- Corpus strategy --------------------------------------------------
 
-    def _scan_recursive_folders(self) -> None:
-        """Existing behaviour: one candidate per requested top-level folder."""
+    @staticmethod
+    def _resolved_folder(folder: Path) -> Path | None:
+        """Resolve *folder*, returning ``None`` when it is unusable."""
 
-        self.folder_images, folder_errors = collect_folder_images(
+        try:
+            return Path(folder).resolve()
+        except (OSError, RuntimeError, TypeError, ValueError):
+            return None
+
+    @classmethod
+    def _is_in_requested_tree(
+        cls, folder: Path, requested_roots: Sequence[Path]
+    ) -> bool:
+        """True when *folder* is a requested root or one of its descendants.
+
+        ``group_leaf_images`` resolves image paths, so a symlinked image can
+        otherwise surface its real parent outside the destination tree.  Such
+        leaves are not valid candidates and are dropped along with their
+        images.
+        """
+
+        resolved = cls._resolved_folder(folder)
+        if resolved is None:
+            return False
+        return any(
+            resolved == root or root in resolved.parents
+            for root in requested_roots
+        )
+
+    def _scan_leaf_folders(self) -> None:
+        """Rank every destination leaf folder on the images it contains."""
+
+        collected, folder_errors = collect_folder_images(
             self.folders,
             recursive=self.recursive,
             cancel=self.cancel_event,
         )
         self.errors.extend(folder_errors)
+
+        requested_roots: list[Path] = []
+        for folder in self.folders:
+            resolved = self._resolved_folder(folder)
+            if resolved is not None:
+                requested_roots.append(resolved)
+
+        grouped = group_leaf_images(collected, cancel=self.cancel_event)
+        self.folder_images = {
+            folder: images
+            for folder, images in grouped.items()
+            if folder.is_dir()
+            and not self._is_excluded(folder)
+            and self._is_in_requested_tree(folder, requested_roots)
+        }
         order = interleaved_paths(self.folder_images)
         self.total = len(order)
 
@@ -351,66 +383,6 @@ class _ScanJob:
             cached = self._cache_load(path)
             if cached is not None:
                 self.vectors[path] = cached
-
-        self._embed_remaining(order)
-
-    def _scan_leaf_folders(self) -> None:
-        """Leaf-only scan over the destination tree plus the cache corpus."""
-
-        collected, folder_errors = collect_folder_images(
-            self.folders,
-            recursive=self.recursive,
-            cancel=self.cancel_event,
-        )
-        self.errors.extend(folder_errors)
-
-        grouped = group_leaf_images(collected, cancel=self.cancel_event)
-        folder_images = {
-            folder: images
-            for folder, images in grouped.items()
-            if folder.is_dir() and not self._is_excluded(folder)
-        }
-
-        # Cache-only leaves are never walked or embedded.  The memoized raw
-        # corpus is keyed by the immediate parent, so these can be merged
-        # directly.  A broken cache must not discard the destination results
-        # that were just collected.
-        try:
-            corpus = self.engine.cache_corpus(cancel=self.cancel_event)
-        except InterruptedError:
-            raise
-        except Exception as exc:  # noqa: BLE001 - cache hints are best effort
-            self.errors.append(f"cache corpus: {exc}")
-            corpus = {}
-        if self._cancelled():
-            return
-        for folder, entries in corpus.items():
-            if folder in folder_images or not entries:
-                continue
-            if not folder.is_dir() or self._is_excluded(folder):
-                continue
-            folder_images[folder] = list(entries.keys())
-
-        self.folder_images = folder_images
-        order = interleaved_paths(self.folder_images)
-        self.total = len(order)
-
-        # Any image already in the cache corpus has its vector available
-        # without another np.load().  Fall back to a normal cache lookup only
-        # for images the memo does not know (for example ones written by a
-        # previous scan after the memo was built).
-        for folder, images in folder_images.items():
-            if self._cancelled():
-                return
-            entries = corpus.get(folder, {})
-            for path in images:
-                if self._cancelled():
-                    return
-                vector = entries.get(path)
-                if vector is None:
-                    vector = self._cache_load(path)
-                if vector is not None:
-                    self.vectors[path] = vector
 
         self._embed_remaining(order)
 
@@ -468,10 +440,7 @@ class _ScanJob:
                 if self._cancelled():
                     return
 
-            if self.include_cached:
-                self._scan_leaf_folders()
-            else:
-                self._scan_recursive_folders()
+            self._scan_leaf_folders()
 
             if not self._cancelled():
                 self.complete = True
@@ -487,13 +456,7 @@ class _ScanJob:
             finally:
                 if not self._cancelled() and self.engine.prune_cache:
                     try:
-                        removed = self.engine.cache.prune(
-                            self.engine.model_id
-                        )
-                        if removed:
-                            # Pruning changed the cache the memo was built
-                            # from; the next scan must reload it.
-                            self.engine.invalidate_cache_corpus()
+                        self.engine.cache.prune(self.engine.model_id)
                     except Exception:  # noqa: BLE001 - cleanup is best effort
                         pass
                 self.engine._job_finished(self)
@@ -536,16 +499,6 @@ class ScanEngine:
         self._jobs: set[_ScanJob] = set()
         self._closed = False
 
-        # Memoized raw cache corpus: folder -> {image path: vector}.  Loading
-        # it is the expensive part of whole-cache suggestions, so it survives
-        # across scans until the cache is changed.
-        self._corpus_lock = threading.Lock()
-        self._corpus_ready = threading.Event()
-        self._corpus_ready.set()
-        self._cache_corpus: dict[Path, dict[Path, np.ndarray]] | None = None
-        self._corpus_generation = 0
-        self._corpus_loading = False
-
     def start(
         self,
         query: Path,
@@ -553,20 +506,10 @@ class ScanEngine:
         upcoming: Sequence[Path] = (),
         folders: Sequence[Path],
         recursive: bool = True,
-        include_cached: bool = False,
-        exclude_folders: Sequence[Path] = (),
     ) -> None:
         """Start a new scan, cancelling any scan still in progress."""
 
-        job = _ScanJob(
-            self,
-            query,
-            upcoming,
-            folders,
-            recursive,
-            include_cached=include_cached,
-            exclude_folders=exclude_folders,
-        )
+        job = _ScanJob(self, query, upcoming, folders, recursive)
         with self._lock:
             previous = self._current
             self._current = job
@@ -620,186 +563,6 @@ class ScanEngine:
             job = self._current
         return job is not None and job.thread.is_alive()
 
-    # -- Cache corpus memo ------------------------------------------------
-
-    @staticmethod
-    def _copy_corpus(
-        corpus: Mapping[Path, Mapping[Path, np.ndarray]],
-    ) -> dict[Path, dict[Path, np.ndarray]]:
-        return {
-            folder: dict(entries) for folder, entries in corpus.items()
-        }
-
-    def _prepare_corpus(
-        self, raw: Mapping[Path, Mapping[Path, np.ndarray]]
-    ) -> dict[Path, dict[Path, np.ndarray]]:
-        prepared: dict[Path, dict[Path, np.ndarray]] = {}
-        for folder, entries in raw.items():
-            try:
-                folder_path = resolve_path(folder)
-                if not folder_path.is_dir():
-                    continue
-                if folder_path.name.startswith("."):
-                    continue
-            except (OSError, RuntimeError, TypeError, ValueError):
-                continue
-            try:
-                entry_items = entries.items()
-            except AttributeError:
-                continue
-            items: dict[Path, np.ndarray] = {}
-            for path, vector in entry_items:
-                try:
-                    array = np.asarray(vector, dtype=np.float32).reshape(-1)
-                except (TypeError, ValueError):
-                    continue
-                if array.size == 0 or not np.all(np.isfinite(array)):
-                    continue
-                if (
-                    self.embed_dim is not None
-                    and array.size != self.embed_dim
-                ):
-                    continue
-                norm = float(np.linalg.norm(array))
-                if not np.isfinite(norm) or norm <= 0.0:
-                    continue
-                try:
-                    resolved = resolve_path(path)
-                except (OSError, RuntimeError, TypeError, ValueError):
-                    continue
-                items[resolved] = array / norm
-            if items:
-                prepared.setdefault(folder_path, {}).update(items)
-        return prepared
-
-    def cache_corpus(
-        self, *, cancel: threading.Event | None = None
-    ) -> dict[Path, dict[Path, np.ndarray]]:
-        """Return the memoized cache corpus, loading it once per session.
-
-        The returned mapping is a shallow copy: callers may add or remove
-        folders and images without mutating the memo.  The vectors themselves
-        are shared and must be treated as read-only.  Setting *cancel* aborts
-        the initial load with ``InterruptedError``.
-        """
-
-        while True:
-            if cancel is not None and cancel.is_set():
-                raise InterruptedError("cache corpus loading cancelled")
-            with self._corpus_lock:
-                memo = self._cache_corpus
-                if memo is not None:
-                    return self._copy_corpus(memo)
-                if not self._corpus_loading:
-                    self._corpus_loading = True
-                    generation = self._corpus_generation
-                    self._corpus_ready.clear()
-                    load_here = True
-                else:
-                    load_here = False
-                    ready = self._corpus_ready
-            if not load_here:
-                if cancel is not None:
-                    while not ready.wait(0.05):
-                        if cancel.is_set():
-                            raise InterruptedError(
-                                "cache corpus loading cancelled"
-                            )
-                else:
-                    ready.wait()
-                continue
-
-            try:
-                loader = getattr(self.cache, "cached_folders", None)
-                if callable(loader):
-                    if cancel is None:
-                        raw = loader(self.model_id)
-                    else:
-                        try:
-                            raw = loader(self.model_id, cancel=cancel)
-                        except TypeError:
-                            # A cache implementation from before cancellation
-                            # support is still usable.
-                            if cancel.is_set():
-                                raise InterruptedError(
-                                    "cache corpus loading cancelled"
-                                )
-                            raw = loader(self.model_id)
-                else:
-                    raw = {}
-                prepared = self._prepare_corpus(raw)
-            except BaseException:
-                with self._corpus_lock:
-                    self._corpus_loading = False
-                    self._corpus_ready.set()
-                raise
-
-            with self._corpus_lock:
-                self._corpus_loading = False
-                if generation == self._corpus_generation:
-                    self._cache_corpus = prepared
-                else:
-                    # The cache changed (clear/prune/relocation) while the
-                    # corpus was loading.  Discard the stale result.
-                    prepared = None
-                self._corpus_ready.set()
-            if prepared is None:
-                continue
-            return self._copy_corpus(prepared)
-
-    def invalidate_cache_corpus(self) -> None:
-        """Forget the memoized cache corpus; the next scan reloads it."""
-
-        with self._corpus_lock:
-            self._corpus_generation += 1
-            self._cache_corpus = None
-
-    def note_relocated_image(
-        self, source: Path, destination: Path, vector: np.ndarray
-    ) -> None:
-        """Update the memo after a cache entry was moved.
-
-        This is a no-op while the memo is not loaded; bumping the generation
-        still makes any in-flight load discard its now-stale result.
-        """
-
-        source = resolve_path(source)
-        destination = resolve_path(destination)
-        try:
-            array = np.asarray(vector, dtype=np.float32).reshape(-1)
-        except (TypeError, ValueError):
-            return
-        if array.size == 0 or not np.all(np.isfinite(array)):
-            return
-        if self.embed_dim is not None and array.size != self.embed_dim:
-            return
-        norm = float(np.linalg.norm(array))
-        if not np.isfinite(norm) or norm <= 0.0:
-            return
-        array = array / norm
-
-        with self._corpus_lock:
-            self._corpus_generation += 1
-            memo = self._cache_corpus
-            if memo is None:
-                return
-            old_entries = memo.get(source.parent)
-            if old_entries is not None:
-                old_entries.pop(source, None)
-                if not old_entries:
-                    memo.pop(source.parent, None)
-            try:
-                if (
-                    destination.parent.name.startswith(".")
-                    or not destination.parent.is_dir()
-                ):
-                    return
-                memo.setdefault(destination.parent, {})[
-                    destination
-                ] = array
-            except OSError:
-                return
-
     def _publish(self, job: _ScanJob, snapshot: ScanSnapshot) -> None:
         # Intentionally no lock while invoking user code: a callback may call
         # close() or cancel(wait=True), which would deadlock if publishing
@@ -830,6 +593,3 @@ class ScanEngine:
             if job.thread is threading.current_thread():
                 continue
             job.wait()
-        # A closed engine may be reopened by a later start(); do not keep a
-        # corpus memo that could now be stale or needlessly large.
-        self.invalidate_cache_corpus()

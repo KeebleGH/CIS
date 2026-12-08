@@ -78,7 +78,7 @@ class ScanEngineTests(unittest.TestCase):
             "fake-clip", path, np.array(vector, dtype=np.float32)
         )
 
-    def leaf_engine(self, embedder, updates=None, *, top_folders=10):
+    def no_prune_engine(self, embedder, updates=None, *, top_folders=10):
         return ScanEngine(
             embedder,
             self.cache,
@@ -202,18 +202,17 @@ class ScanEngineTests(unittest.TestCase):
             set(images[self.root / "dest" / "A"]), {nested, direct}
         )
 
-    def test_include_cached_regroups_nested_destinations_as_leaves(self):
+    def test_nested_destination_folders_are_grouped_as_leaves(self):
         query = self.make_image("source/q1.jpg")
         a1 = self.make_image("dest/A/a1.jpg")
         nested = self.make_image("dest/A/nested/a2.jpg")
         deep = self.make_image("dest/A/nested/deep/b1.jpg")
         b1 = self.make_image("dest/B/b1.jpg")
-        engine = self.leaf_engine(FakeEmbedder())
+        engine = self.no_prune_engine(FakeEmbedder())
 
         engine.start(
             query,
             folders=[self.root / "dest" / "A", self.root / "dest" / "B"],
-            include_cached=True,
         )
         final = engine.wait()
 
@@ -228,40 +227,14 @@ class ScanEngineTests(unittest.TestCase):
         self.assertEqual(matches[a1.parent.resolve()].image_count, 1)
         self.assertEqual(matches[nested.parent.resolve()].image_count, 1)
 
-    def test_include_cached_adds_external_cache_leaves_without_embedding(self):
-        query = self.make_image("source/q1.jpg")
-        self.make_image("dest/A/a1.jpg")
-        external = self.make_image("elsewhere/Leaf/x1.jpg")
-        self.cache_image(external, (0.0, 1.0))
-        embedder = FakeEmbedder()
-        engine = self.leaf_engine(embedder)
-
-        engine.start(
-            query,
-            folders=[self.root / "dest" / "A"],
-            include_cached=True,
-        )
-        final = engine.wait()
-
-        folders = {match.folder for match in final.matches}
-        self.assertIn(external.parent.resolve(), folders)
-        self.assertEqual(final.coverage.total, 2)
-        self.assertEqual(final.coverage.embedded, 2)
-        embedded = {
-            path for _kind, paths in embedder.calls for path in paths
-        }
-        self.assertNotIn(external.resolve(), embedded)
-
-    def test_include_cached_dedupes_overlapping_folders_and_cache(self):
+    def test_overlapping_destination_folders_are_deduped(self):
         query = self.make_image("source/q1.jpg")
         a1 = self.make_image("dest/A/a1.jpg")
-        self.cache_image(a1)
-        engine = self.leaf_engine(FakeEmbedder())
+        engine = self.no_prune_engine(FakeEmbedder())
 
         engine.start(
             query,
             folders=[self.root / "dest", self.root / "dest" / "A"],
-            include_cached=True,
         )
         final = engine.wait()
 
@@ -271,55 +244,102 @@ class ScanEngineTests(unittest.TestCase):
         self.assertEqual(final.matches[0].folder, a1.parent.resolve())
         self.assertEqual(final.matches[0].image_count, 1)
 
-    def test_include_cached_excludes_source_ancestors_and_destination_root(self):
-        query = self.make_image("source/q1.jpg")
-        source_sub = self.make_image("source/sub/inner.jpg")
-        ancestor = self.make_image("ancestor.jpg")
-        dest = self.root / "Pictures"
-        dest_image = self.make_image("Pictures/root.jpg")
-        leaf = self.make_image("Pictures/Gachi/Tamsy/t1.jpg")
-        for path in (source_sub, ancestor, dest_image, leaf):
-            self.cache_image(path)
-        engine = self.leaf_engine(FakeEmbedder())
+    def test_scan_skips_source_and_hidden_folders_in_destination(self):
+        # The source lives inside the requested destination, so the walk
+        # really does collect the source folder, its subtree, and a source
+        # ancestor; they must all be rejected while a sibling leaf survives.
+        query = self.make_image(
+            "collection/dest/Series/Unsorted/q1.jpg"
+        )
+        source = query.parent
+        source_sub = self.make_image(
+            "collection/dest/Series/Unsorted/sub/inner.jpg"
+        )
+        source_ancestor = self.make_image(
+            "collection/dest/Series/ancestor.jpg"
+        )
+        hidden = self.make_image(
+            "collection/dest/Series/.hidden/x1.jpg"
+        )
+        valid = self.make_image("collection/dest/Series/Other/t1.jpg")
+        engine = self.no_prune_engine(FakeEmbedder())
 
         engine.start(
             query,
-            folders=[dest],
+            folders=[self.root / "collection" / "dest" / "Series"],
             recursive=True,
-            include_cached=True,
-            exclude_folders=[dest],
         )
         final = engine.wait()
 
         folders = {match.folder for match in final.matches}
-        self.assertEqual(folders, {leaf.parent.resolve()})
+        self.assertEqual(folders, {valid.parent.resolve()})
+        self.assertNotIn(source.resolve(), folders)
         self.assertNotIn(source_sub.parent.resolve(), folders)
-        self.assertNotIn(self.root.resolve(), folders)
-        self.assertNotIn(dest.resolve(), folders)
+        self.assertNotIn(source_ancestor.parent.resolve(), folders)
+        self.assertNotIn(hidden.parent.resolve(), folders)
         self.assertEqual(final.coverage.total, 1)
         self.assertEqual(final.coverage.embedded, 1)
 
-    def test_include_cached_skips_hidden_cache_folders(self):
+    def test_destination_root_image_is_not_a_candidate(self):
+        query = self.make_image("source/q1.jpg")
+        dest = self.root / "Pictures"
+        # This image lives directly in the destination root.  Only its
+        # subfolders are passed to the scanner, so it must not form a root
+        # suggestion.
+        self.make_image("Pictures/root.jpg")
+        leaf = self.make_image("Pictures/Gachi/t1.jpg")
+        engine = self.no_prune_engine(FakeEmbedder())
+
+        engine.start(query, folders=[dest / "Gachi"], recursive=True)
+        final = engine.wait()
+
+        folders = {match.folder for match in final.matches}
+        self.assertEqual(folders, {leaf.parent.resolve()})
+        self.assertNotIn(dest.resolve(), folders)
+        self.assertEqual(final.coverage.total, 1)
+
+    def test_is_excluded_covers_source_tree_hidden_and_unrelated_folders(self):
+        query = self.make_image("source/q1.jpg")
+        engine = self.no_prune_engine(FakeEmbedder())
+        job = _ScanJob(engine, query, (), (), True)
+        source = query.parent.resolve()
+
+        self.assertTrue(job._is_excluded(source))
+        self.assertTrue(job._is_excluded(source / "sub"))
+        self.assertTrue(job._is_excluded(source.parent))
+        self.assertTrue(job._is_excluded(self.root / ".hidden"))
+        self.assertFalse(
+            job._is_excluded(self.root / "unrelated" / "leaf")
+        )
+
+    def test_symlinked_image_outside_the_destination_tree_is_ignored(self):
+        # group_leaf_images resolves image paths.  Without the requested-tree
+        # filter a link's real parent outside the destination would become a
+        # candidate (and the CLI, which uses ScanEngine directly, could rank
+        # it).
+        query = self.make_image("source/q1.jpg")
+        inside = self.make_image("dest/A/a1.jpg")
+        external = self.make_image("elsewhere/Leaf/x1.jpg")
+        link = self.root / "dest" / "A" / "link.jpg"
+        link.symlink_to(external)
+        engine = self.no_prune_engine(FakeEmbedder())
+
+        engine.start(query, folders=[self.root / "dest" / "A"])
+        final = engine.wait()
+
+        folders = {match.folder for match in final.matches}
+        self.assertNotIn(external.parent.resolve(), folders)
+        self.assertEqual(folders, {inside.parent.resolve()})
+        self.assertEqual(final.coverage.total, 1)
+
+    def test_hidden_destination_folders_are_skipped(self):
         query = self.make_image("source/q1.jpg")
         self.make_image("dest/A/a1.jpg")
-        hidden = self.make_image("elsewhere/.hidden/x1.jpg")
-        engine = self.leaf_engine(FakeEmbedder())
+        hidden = self.make_image("dest/A/.hidden/x1.jpg")
+        engine = self.no_prune_engine(FakeEmbedder())
 
-        with mock.patch.object(
-            self.cache,
-            "cached_folders",
-            return_value={
-                hidden.parent.resolve(): {
-                    hidden.resolve(): np.array([1.0, 0.0], dtype=np.float32)
-                }
-            },
-        ):
-            engine.start(
-                query,
-                folders=[self.root / "dest" / "A"],
-                include_cached=True,
-            )
-            final = engine.wait()
+        engine.start(query, folders=[self.root / "dest" / "A"])
+        final = engine.wait()
 
         self.assertNotIn(
             hidden.parent.resolve(),
@@ -327,49 +347,40 @@ class ScanEngineTests(unittest.TestCase):
         )
         self.assertEqual(final.coverage.total, 1)
 
-    def test_include_cached_false_keeps_recursive_top_level_behaviour(self):
+    def test_leaf_scan_ignores_images_outside_the_destination_tree(self):
         query = self.make_image("source/q1.jpg")
         self.make_image("dest/A/a1.jpg")
         self.make_image("dest/A/nested/a2.jpg")
         external = self.make_image("elsewhere/Leaf/x1.jpg")
         self.cache_image(external)
-        engine = self.leaf_engine(FakeEmbedder())
+        engine = self.no_prune_engine(FakeEmbedder())
 
-        engine.start(
-            query,
-            folders=[self.root / "dest" / "A"],
-            include_cached=False,
-        )
+        engine.start(query, folders=[self.root / "dest" / "A"])
         final = engine.wait()
 
-        self.assertEqual(len(final.matches), 1)
+        folders = {match.folder for match in final.matches}
         self.assertEqual(
-            final.matches[0].folder, self.root / "dest" / "A"
+            folders,
+            {
+                (self.root / "dest" / "A").resolve(),
+                (self.root / "dest" / "A" / "nested").resolve(),
+            },
         )
-        self.assertEqual(final.matches[0].image_count, 2)
+        self.assertNotIn(external.parent.resolve(), folders)
         self.assertEqual(final.coverage.total, 2)
-        self.assertNotIn(
-            external.parent.resolve(),
-            {match.folder for match in final.matches},
-        )
 
-    def test_include_cached_early_snapshot_has_cached_leaves(self):
+    def test_early_snapshot_includes_leaves_with_cached_vectors(self):
         query = self.make_image("source/q1.jpg")
-        self.make_image("dest/A/a1.jpg")
+        a1 = self.make_image("dest/A/a1.jpg")
         self.make_image("dest/A/a2.jpg")
-        external = self.make_image("elsewhere/Leaf/x1.jpg")
-        self.cache_image(external, (0.0, 1.0))
+        self.cache_image(a1)
         embedder = FakeEmbedder()
         embedder.gate = threading.Event()
         embedder.paused = threading.Event()
         updates = []
-        engine = self.leaf_engine(embedder, updates)
+        engine = self.no_prune_engine(embedder, updates)
 
-        engine.start(
-            query,
-            folders=[self.root / "dest" / "A"],
-            include_cached=True,
-        )
+        engine.start(query, folders=[self.root / "dest" / "A"])
         self.assertTrue(embedder.paused.wait(5))
 
         early = [
@@ -377,7 +388,7 @@ class ScanEngineTests(unittest.TestCase):
             for snapshot in updates
             if not snapshot.coverage.complete
             and any(
-                match.folder == external.parent.resolve()
+                match.folder == a1.parent.resolve()
                 for match in snapshot.matches
             )
         ]
@@ -387,163 +398,8 @@ class ScanEngineTests(unittest.TestCase):
         embedder.gate.set()
         final = engine.wait()
         self.assertTrue(final.coverage.complete)
-        self.assertEqual(final.coverage.total, 3)
-        self.assertEqual(final.coverage.embedded, 3)
-
-    def test_include_cached_scan_can_be_cancelled(self):
-        query = self.make_image("source/q1.jpg")
-        for index in range(30):
-            self.make_image(f"dest/A/a{index:02d}.jpg")
-        external = self.make_image("elsewhere/Leaf/x1.jpg")
-        self.cache_image(external)
-        embedder = FakeEmbedder()
-        embedder.gate = threading.Event()
-        embedder.paused = threading.Event()
-        engine = self.leaf_engine(embedder)
-
-        engine.start(
-            query,
-            folders=[self.root / "dest" / "A"],
-            include_cached=True,
-        )
-        self.assertTrue(embedder.paused.wait(5))
-        engine.cancel()
-        embedder.gate.set()
-        snapshot = engine.wait()
-
-        self.assertIsNotNone(snapshot)
-        self.assertFalse(snapshot.coverage.complete)
-        self.assertLess(
-            snapshot.coverage.embedded, snapshot.coverage.total
-        )
-
-    def test_include_cached_skips_stale_cache_folders(self):
-        query = self.make_image("source/q1.jpg")
-        self.make_image("dest/A/a1.jpg")
-        stale = self.make_image("elsewhere/Stale/s1.jpg")
-        self.cache_image(stale)
-        stale.unlink()
-        engine = self.leaf_engine(FakeEmbedder())
-
-        engine.start(
-            query,
-            folders=[self.root / "dest" / "A"],
-            include_cached=True,
-        )
-        final = engine.wait()
-
-        self.assertNotIn(
-            stale.parent.resolve(),
-            {match.folder for match in final.matches},
-        )
-        self.assertEqual(final.coverage.total, 1)
-
-    def test_cache_corpus_memo_is_reused_until_invalidated(self):
-        query = self.make_image("source/q1.jpg")
-        self.make_image("dest/A/a1.jpg")
-        external = self.make_image("elsewhere/Leaf/x1.jpg")
-        self.cache_image(external)
-        engine = self.leaf_engine(FakeEmbedder())
-
-        with mock.patch.object(
-            self.cache,
-            "cached_folders",
-            wraps=self.cache.cached_folders,
-        ) as loader:
-            engine.start(
-                query,
-                folders=[self.root / "dest" / "A"],
-                include_cached=True,
-            )
-            engine.wait()
-            engine.start(
-                query,
-                folders=[self.root / "dest" / "A"],
-                include_cached=True,
-            )
-            engine.wait()
-            self.assertEqual(loader.call_count, 1)
-
-            corpus = engine.cache_corpus()
-            self.assertIn(external.parent.resolve(), corpus)
-
-            engine.invalidate_cache_corpus()
-            engine.start(
-                query,
-                folders=[self.root / "dest" / "A"],
-                include_cached=True,
-            )
-            engine.wait()
-            self.assertEqual(loader.call_count, 2)
-
-    def test_relocation_updates_the_memo_incrementally(self):
-        query = self.make_image("source/q1.jpg")
-        self.make_image("dest/A/a1.jpg")
-        old = self.make_image("elsewhere/Old/x1.jpg")
-        self.cache_image(old)
-        engine = self.leaf_engine(FakeEmbedder())
-        engine.start(
-            query,
-            folders=[self.root / "dest" / "A"],
-            include_cached=True,
-        )
-        engine.wait()
-
-        new = self.root / "elsewhere" / "New" / "x1.jpg"
-        new.parent.mkdir(parents=True)
-        new.write_bytes(old.read_bytes())
-        old.unlink()
-        vector = self.cache.relocate("fake-clip", old, new)
-        self.assertIsNotNone(vector)
-        engine.note_relocated_image(old, new, vector)
-
-        corpus = engine.cache_corpus()
-        self.assertNotIn(old.resolve(), corpus.get(old.parent.resolve(), {}))
-        self.assertIn(new.resolve(), corpus[new.parent.resolve()])
-
-    def test_relocated_memo_vector_is_normalized_and_validated(self):
-        old = self.make_image("elsewhere/Old/x1.jpg")
-        self.cache_image(old)
-        engine = self.leaf_engine(FakeEmbedder())
-        engine.cache_corpus()
-
-        new = self.make_image("elsewhere/New/x1.jpg")
-        other = self.make_image("elsewhere/New/x2.jpg")
-        engine.note_relocated_image(old, new, np.array([3.0, 4.0]))
-
-        vector = engine.cache_corpus()[new.parent.resolve()][new.resolve()]
-        np.testing.assert_allclose(vector, [0.6, 0.8], atol=1e-6)
-
-        # A zero or wrongly sized vector must not be inserted.
-        engine.note_relocated_image(old, other, np.zeros(2))
-        engine.note_relocated_image(old, other, np.ones(3))
-        corpus = engine.cache_corpus()
-        self.assertNotIn(other.resolve(), corpus.get(other.parent.resolve(), {}))
-
-    def test_cache_corpus_preparation_normalizes_and_filters_vectors(self):
-        folder = self.make_image("elsewhere/Leaf/x1.jpg").parent
-        path = folder / "x1.jpg"
-        zero = folder / "zero.jpg"
-        wrong = folder / "wrong.jpg"
-        engine = self.leaf_engine(FakeEmbedder())
-
-        prepared = engine._prepare_corpus(
-            {
-                folder: {
-                    path: np.array([3.0, 4.0], dtype=np.float32),
-                    zero: np.zeros(2, dtype=np.float32),
-                    wrong: np.ones(3, dtype=np.float32),
-                }
-            }
-        )
-
-        np.testing.assert_allclose(
-            prepared[folder.resolve()][path.resolve()],
-            [0.6, 0.8],
-            atol=1e-6,
-        )
-        self.assertNotIn(zero.resolve(), prepared[folder.resolve()])
-        self.assertNotIn(wrong.resolve(), prepared[folder.resolve()])
+        self.assertEqual(final.coverage.total, 2)
+        self.assertEqual(final.coverage.embedded, 2)
 
     def test_embedder_dimension_mismatch_is_not_counted_as_embedded(self):
         query = self.make_image("source/q1.jpg")
@@ -570,167 +426,9 @@ class ScanEngineTests(unittest.TestCase):
             )
         )
 
-    def test_cache_corpus_failure_keeps_destination_suggestions(self):
-        query = self.make_image("source/q1.jpg")
-        a1 = self.make_image("dest/A/a1.jpg")
-        engine = self.leaf_engine(FakeEmbedder())
-
-        with mock.patch.object(
-            self.cache,
-            "cached_folders",
-            side_effect=OSError("cache unavailable"),
-        ):
-            engine.start(
-                query,
-                folders=[self.root / "dest" / "A"],
-                include_cached=True,
-            )
-            final = engine.wait()
-
-        self.assertIsNotNone(final)
-        self.assertTrue(final.coverage.complete)
-        self.assertEqual(final.coverage.total, 1)
-        self.assertEqual(final.coverage.embedded, 1)
-        self.assertEqual(final.matches[0].folder, a1.parent.resolve())
-        self.assertTrue(
-            any(
-                "cache corpus" in error
-                for error in final.coverage.errors
-            )
-        )
-
-    def test_cache_corpus_is_loaded_once_for_concurrent_callers(self):
-        external = self.make_image("elsewhere/Leaf/x1.jpg")
-        self.cache_image(external)
-        engine = self.leaf_engine(FakeEmbedder())
-        started = threading.Event()
-        release = threading.Event()
-        calls = []
-        original = self.cache.cached_folders
-
-        def blocking_loader(model_id, cancel=None):
-            calls.append(model_id)
-            started.set()
-            release.wait(5)
-            return original(model_id)
-
-        results = []
-        errors = []
-
-        def load():
-            try:
-                results.append(engine.cache_corpus())
-            except BaseException as exc:  # noqa: BLE001 - surfaced below
-                errors.append(exc)
-
-        with mock.patch.object(
-            self.cache, "cached_folders", side_effect=blocking_loader
-        ):
-            threads = [
-                threading.Thread(target=load, daemon=True) for _ in range(2)
-            ]
-            for thread in threads:
-                thread.start()
-            self.assertTrue(started.wait(5))
-            time.sleep(0.05)
-            release.set()
-            for thread in threads:
-                thread.join(5)
-
-        self.assertEqual(errors, [])
-        self.assertEqual(calls, ["fake-clip"])
-        self.assertEqual(len(results), 2)
-        self.assertIn(external.parent.resolve(), results[0])
-
-    def test_cache_corpus_invalidated_during_load_is_reloaded(self):
-        external = self.make_image("elsewhere/Leaf/x1.jpg")
-        self.cache_image(external)
-        engine = self.leaf_engine(FakeEmbedder())
-        started = threading.Event()
-        release = threading.Event()
-        calls = []
-        original = self.cache.cached_folders
-
-        def loader(model_id, cancel=None):
-            calls.append(model_id)
-            if len(calls) == 1:
-                started.set()
-                release.wait(5)
-                return {}
-            return original(model_id)
-
-        results = []
-        errors = []
-
-        def load():
-            try:
-                results.append(engine.cache_corpus())
-            except BaseException as exc:  # noqa: BLE001 - surfaced below
-                errors.append(exc)
-
-        with mock.patch.object(
-            self.cache, "cached_folders", side_effect=loader
-        ):
-            thread = threading.Thread(target=load, daemon=True)
-            thread.start()
-            self.assertTrue(started.wait(5))
-            engine.invalidate_cache_corpus()
-            release.set()
-            thread.join(5)
-
-        self.assertEqual(errors, [])
-        self.assertEqual(len(calls), 2)
-        self.assertIn(external.parent.resolve(), results[0])
-
-    def test_scan_prune_that_removes_entries_invalidates_the_memo(self):
-        query = self.make_image("source/q1.jpg")
-        self.make_image("dest/A/a1.jpg")
-        external = self.make_image("elsewhere/Leaf/x1.jpg")
-        self.cache_image(external)
-        engine = ScanEngine(
-            FakeEmbedder(),
-            self.cache,
-            prune_cache=True,
-            on_update=None,
-        )
-
-        engine.cache_corpus()
-        with mock.patch.object(
-            self.cache, "prune", return_value=0
-        ):
-            engine.start(
-                query,
-                folders=[self.root / "dest" / "A"],
-                include_cached=True,
-            )
-            engine.wait()
-        self.assertIsNotNone(engine._cache_corpus)
-
-        with mock.patch.object(
-            self.cache, "prune", return_value=1
-        ):
-            engine.start(
-                query,
-                folders=[self.root / "dest" / "A"],
-                include_cached=True,
-            )
-            engine.wait()
-        self.assertIsNone(engine._cache_corpus)
-
-    def test_close_forgets_the_cache_corpus_memo(self):
-        external = self.make_image("elsewhere/Leaf/x1.jpg")
-        self.cache_image(external)
-        engine = self.leaf_engine(FakeEmbedder())
-        engine.cache_corpus()
-        self.assertIsNotNone(engine._cache_corpus)
-
-        engine.close()
-
-        self.assertIsNone(engine._cache_corpus)
-
     def test_wait_on_an_unstarted_job_is_a_no_op(self):
         query = self.make_image("source/q1.jpg")
-        engine = self.leaf_engine(FakeEmbedder())
+        engine = self.no_prune_engine(FakeEmbedder())
         job = _ScanJob(engine, query, (), (), True)
 
         self.assertIsNone(job.wait(0.05))
@@ -738,7 +436,7 @@ class ScanEngineTests(unittest.TestCase):
     def test_cancelled_before_start_does_no_work(self):
         query = self.make_image("source/q1.jpg")
         embedder = FakeEmbedder()
-        engine = self.leaf_engine(embedder)
+        engine = self.no_prune_engine(embedder)
         job = _ScanJob(engine, query, (), (), True)
         job.cancel()
 
@@ -752,7 +450,7 @@ class ScanEngineTests(unittest.TestCase):
     def test_close_cannot_join_a_job_before_its_thread_starts(self):
         query = self.make_image("source/q1.jpg")
         self.make_image("dest/A/a1.jpg")
-        engine = self.leaf_engine(FakeEmbedder())
+        engine = self.no_prune_engine(FakeEmbedder())
         started = threading.Event()
         release = threading.Event()
         original_start = _ScanJob.start
@@ -790,14 +488,6 @@ class ScanEngineTests(unittest.TestCase):
         self.assertEqual(errors, [])
         self.assertFalse(engine.is_running)
 
-    def test_cache_corpus_honours_cancellation(self):
-        external = self.make_image("elsewhere/Leaf/x1.jpg")
-        self.cache_image(external)
-        engine = self.leaf_engine(FakeEmbedder())
-        cancel = threading.Event()
-        cancel.set()
-        with self.assertRaises(InterruptedError):
-            engine.cache_corpus(cancel=cancel)
 
     def test_cancel_stops_before_completion(self):
         query = self.make_image("source/q1.jpg")

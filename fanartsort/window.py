@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import threading
-from dataclasses import replace
 from pathlib import Path
 
 import gi
@@ -27,7 +26,7 @@ from .core import (
     validate_folder_name,
 )
 from .model_catalog import human_size
-from .preferences import Settings, load_settings, save_settings
+from .preferences import Settings, load_settings
 from .source_tree import SourceTreePanel
 from .suggestions import (
     PHASE_ERROR,
@@ -46,11 +45,6 @@ from .suggestions import (
 )
 
 _CLIP_DIALOG_WIDTH = 560
-
-_CACHE_SUGGESTIONS_TOOLTIP = (
-    "Also suggest nested folders and folders elsewhere in the CLIP cache — "
-    "e.g. still find gachiakuta/Tamsy while sorting Twitter downloads."
-)
 
 _CSS = b"""
 .image-well {
@@ -130,8 +124,9 @@ class MainWindow(Adw.ApplicationWindow):
         self._cache_stats_error = None
         self._cache_stats_request_id = 0
 
-        # Load preferences before building the UI so the "All folders"
-        # switch starts in the saved state.
+        # Load preferences before building the UI.  There are no user-visible
+        # options yet, but this keeps future saved settings available from the
+        # first frame (and old files are read tolerantly).
         self._load_preferences()
 
         self._build_ui()
@@ -158,51 +153,9 @@ class MainWindow(Adw.ApplicationWindow):
         except Exception as exc:  # noqa: BLE001 - preferences are optional
             ml_env.log(f"cannot load settings: {exc}")
             settings = Settings()
+        # Kept as scaffolding for future user-visible options; nothing writes
+        # settings back until such an option exists.
         self._settings = settings
-        self._cache_suggestions_enabled = bool(
-            settings.whole_cache_suggestions
-        )
-
-    def _save_preferences(self) -> None:
-        """Persist settings, logging (but never raising) on failure."""
-
-        settings = getattr(self, "_settings", None)
-        if settings is None:
-            return
-        try:
-            save_settings(settings)
-        except Exception as exc:  # noqa: BLE001 - preferences are optional
-            ml_env.log(f"cannot save settings: {exc}")
-
-    def _on_cache_suggestions_toggled(self, _switch, state) -> bool:
-        """Persist and apply the "All folders" suggestion switch."""
-
-        enabled = bool(state)
-        if enabled == getattr(self, "_cache_suggestions_enabled", False):
-            return False
-        self._cache_suggestions_enabled = enabled
-        self._settings = replace(
-            getattr(self, "_settings", Settings()),
-            whole_cache_suggestions=enabled,
-        )
-        self._save_preferences()
-        self._invalidate_suggestion_corpus()
-        self._restart_suggestions_if_viewing()
-        return False
-
-    def _invalidate_suggestion_corpus(self) -> None:
-        """Best-effort drop of the controller's memoized cache corpus."""
-
-        suggestions = getattr(self, "_suggestions", None)
-        if suggestions is None:
-            return
-        invalidate = getattr(suggestions, "invalidate_cache_corpus", None)
-        if not callable(invalidate):
-            return
-        try:
-            invalidate()
-        except Exception as exc:  # noqa: BLE001 - cache hints are best effort
-            ml_env.log(f"cannot invalidate suggestion corpus: {exc}")
 
     # -- UI ---------------------------------------------------------------
 
@@ -933,29 +886,10 @@ class MainWindow(Adw.ApplicationWindow):
         title.add_css_class("sidebar-title")
         title.set_hexpand(True)
 
-        cache_caption = Gtk.Label(label="All folders", xalign=0.0)
-        cache_caption.add_css_class("caption")
-        cache_caption.add_css_class("dim-label")
-        cache_caption.set_tooltip_text(_CACHE_SUGGESTIONS_TOOLTIP)
-
-        self.cache_suggestions_switch = Gtk.Switch()
-        self.cache_suggestions_switch.set_active(
-            bool(getattr(self, "_cache_suggestions_enabled", False))
-        )
-        self.cache_suggestions_switch.set_valign(Gtk.Align.CENTER)
-        self.cache_suggestions_switch.set_tooltip_text(
-            _CACHE_SUGGESTIONS_TOOLTIP
-        )
-        self.cache_suggestions_switch.connect(
-            "state-set", self._on_cache_suggestions_toggled
-        )
-
         self.suggestion_spinner = Gtk.Spinner()
         self.suggestion_spinner.set_visible(False)
 
         header.append(title)
-        header.append(cache_caption)
-        header.append(self.cache_suggestions_switch)
         header.append(self.suggestion_spinner)
         self.sidebar.append(header)
 
@@ -1099,10 +1033,6 @@ class MainWindow(Adw.ApplicationWindow):
         except OSError as exc:
             self._show_error("Couldn't rescan the folder", str(exc))
             return
-
-        # A full rescan is the natural point to forget the memoized
-        # whole-cache corpus so nested/cached suggestions pick up changes.
-        self._invalidate_suggestion_corpus()
 
         self.images = images
         if not images:
@@ -1582,30 +1512,42 @@ class MainWindow(Adw.ApplicationWindow):
     ) -> bool:
         """Reject folders this window must never suggest.
 
-        With "All folders" off this keeps the strict destination-folder check.
-        With it on, nested and cache-wide folders are allowed, but the source
-        folder/tree, its ancestors, and the destination root/ancestors are
-        still rejected.  The controller performs the same validation; this is
-        the UI's own defence against a stale snapshot.
+        A valid suggestion is one of the destination folders shown by this
+        window, or a folder below one.  Both this method and the controller
+        resolve those roots because the scanner resolves leaf folders: a
+        destination child that is a symlink to another location therefore
+        still matches its real target.  The destination root itself is never
+        a candidate, even when a pathological self-referential child (for
+        example ``dest/Self -> dest``) resolves to it.  Folders outside every
+        destination (including other entries in the embedding cache) are
+        rejected, and the source folder/tree, its ancestors, and the current
+        query image are rejected too.  The controller validates against the
+        requested folders; this is the UI's own defence against a stale or
+        crafted snapshot.
         """
 
-        if not getattr(self, "_cache_suggestions_enabled", False):
-            allowed = set(getattr(self, "_dest_folders", ()))
-            for match in matches:
-                folder = getattr(match, "folder", None)
-                try:
-                    if folder not in allowed:
-                        return False
-                except TypeError:
-                    # An unhashable/malformed folder cannot be a destination.
-                    return False
-            return True
+        dest_root = getattr(self, "dest_root", None)
+        if dest_root is None and matches:
+            # Without a destination root there is no valid candidate.
+            return False
+        resolved_dest_root = (
+            resolve_path(dest_root) if dest_root is not None else None
+        )
 
         source = getattr(self, "folder", None)
         source = resolve_path(source) if source is not None else None
-        dest_root = getattr(self, "dest_root", None)
-        root = resolve_path(dest_root) if dest_root is not None else None
         query = self._current_query_path()
+
+        allowed_roots: list[Path] = []
+        for destination in getattr(self, "_dest_folders", ()):
+            try:
+                # resolve_path() keeps the original entry when resolution
+                # fails, so an unusable destination simply will not match any
+                # resolved leaf.  Only a malformed entry (TypeError) escapes
+                # that tolerance and is rejected here.
+                allowed_roots.append(resolve_path(destination))
+            except TypeError:
+                return False
 
         for match in matches:
             folder = getattr(match, "folder", None)
@@ -1614,6 +1556,15 @@ class MainWindow(Adw.ApplicationWindow):
                 # resolved: an unresolved path could bypass the checks below.
                 folder = Path(folder).resolve()
             except (OSError, RuntimeError, TypeError, ValueError):
+                return False
+            # The destination root is never a suggestion, not even through a
+            # self-referential symlinked child that also matches below.
+            if resolved_dest_root is not None and folder == resolved_dest_root:
+                return False
+            if not any(
+                folder == root or root in folder.parents
+                for root in allowed_roots
+            ):
                 return False
             # The query image itself is not a folder candidate.
             if query is not None and folder == query:
@@ -1624,11 +1575,6 @@ class MainWindow(Adw.ApplicationWindow):
                     return False
                 # Every ancestor of the source folder.
                 if folder in source.parents:
-                    return False
-            if root is not None:
-                # The destination root and its ancestors; descendants are
-                # valid candidates.
-                if folder == root or folder in root.parents:
                     return False
         return True
 
@@ -1777,12 +1723,17 @@ class MainWindow(Adw.ApplicationWindow):
         self.suggestion_box.set_visible(bool(matches))
 
     def _suggestion_parent_label(self, folder: Path) -> str | None:
-        """Return the dim subtitle for a nested/external suggestion.
+        """Return the dim subtitle for a nested suggestion.
 
         Folders directly inside the destination root get no subtitle.  Nested
         ones show their path relative to the root (for example ``gachiakuta``
-        for ``dest/gachiakuta/Tamsy``); cache-wide ones show the full parent
-        path, which stays ellipsized in the row and complete in the tooltip.
+        for ``dest/gachiakuta/Tamsy``).  A destination child that is a symlink
+        to another location is resolved by the scanner, so its leaves are not
+        below ``dest_root`` after resolution; those are relabelled with the
+        child's display name plus the path below its target (for example
+        ``Link/Series``).  A genuinely foreign folder should not reach this
+        point, but falls back to the full parent path so stale data still
+        renders without raising.
         """
 
         try:
@@ -1794,8 +1745,10 @@ class MainWindow(Adw.ApplicationWindow):
             return None
         dest_root = getattr(self, "dest_root", None)
         if dest_root is not None:
+            resolved_parent: Path | None = None
             try:
-                relative = resolve_path(parent).relative_to(
+                resolved_parent = resolve_path(parent)
+                relative = resolved_parent.relative_to(
                     resolve_path(dest_root)
                 )
             except (OSError, RuntimeError, TypeError, ValueError):
@@ -1804,6 +1757,26 @@ class MainWindow(Adw.ApplicationWindow):
                 if relative == Path("."):
                     return None
                 return str(relative)
+
+            # The parent is outside the destination root, but it may sit
+            # below a destination child that links elsewhere.  Use the
+            # child's display name so the subtitle stays meaningful instead
+            # of showing the link target's absolute path.
+            if resolved_parent is not None:
+                for child in getattr(self, "_dest_folders", ()):
+                    try:
+                        child = Path(child)
+                    except (TypeError, ValueError):
+                        continue
+                    try:
+                        relative = resolved_parent.relative_to(
+                            resolve_path(child)
+                        )
+                    except (OSError, RuntimeError, TypeError, ValueError):
+                        continue
+                    if relative == Path("."):
+                        return child.name
+                    return f"{child.name}/{relative}"
         return str(parent)
 
     def _make_suggestion_button(
@@ -1941,9 +1914,7 @@ class MainWindow(Adw.ApplicationWindow):
                 "Choose a destination folder to get suggestions."
             )
             return
-        if not self._dest_folders and not getattr(
-            self, "_cache_suggestions_enabled", False
-        ):
+        if not self._dest_folders:
             self._set_suggestion_message(
                 "No destination folders to scan."
             )
@@ -1971,26 +1942,18 @@ class MainWindow(Adw.ApplicationWindow):
             )
             return False
 
-        cache_suggestions = bool(
-            getattr(self, "_cache_suggestions_enabled", False)
-        )
         folders = tuple(self._dest_folders)
-        if not folders and not cache_suggestions:
+        if not folders:
             self._set_suggestion_message("No destination folders to scan.")
             return False
 
         query = self.images[self.index]
         upcoming = tuple(self.images[self.index + 1 : self.index + 3])
-        exclude_folders = (
-            (self.dest_root,) if self.dest_root is not None else ()
-        )
         accepted = self._suggestions.request_scan(
             query,
             upcoming=upcoming,
             folders=folders,
             recursive=True,
-            include_cached=cache_suggestions,
-            exclude_folders=exclude_folders,
         )
         if accepted is False:
             self._show_suggestion_notice("CLIP maintenance is running…")
