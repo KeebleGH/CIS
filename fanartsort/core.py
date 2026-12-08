@@ -12,6 +12,7 @@ import shutil
 import threading
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Callable
 
 APP_NAME = "fanart-sort"
 APP_DISPLAY_NAME = "Fanart Sorter"
@@ -151,14 +152,16 @@ def find_images_recursive(
     *,
     errors: list[str] | None = None,
     cancel: threading.Event | None = None,
+    skip_dir: Callable[[Path], bool] | None = None,
 ) -> list[Path]:
     """Return every visible image below *folder*, in natural order.
 
     Hidden files and directories are ignored, and symlinked directories are
     not followed.  When *errors* is provided, unreadable subdirectories are
     recorded there and the walk continues with readable siblings; otherwise
-    the first ``OSError`` is raised.  Setting *cancel* aborts the walk with
-    ``InterruptedError``.
+    the first ``OSError`` is raised.  *skip_dir* can prune a directory (and
+    everything below it) before it is visited.  Setting *cancel* aborts the
+    walk with ``InterruptedError``.
     """
 
     if not folder.exists():
@@ -179,7 +182,15 @@ def find_images_recursive(
         if cancel is not None and cancel.is_set():
             raise InterruptedError("image discovery cancelled")
         dirs[:] = sorted(
-            (name for name in dirs if not name.startswith(".")),
+            (
+                name
+                for name in dirs
+                if not name.startswith(".")
+                and (
+                    skip_dir is None
+                    or not skip_dir(Path(root) / name)
+                )
+            ),
             key=natural_key,
         )
         for name in files:

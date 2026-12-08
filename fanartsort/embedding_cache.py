@@ -295,9 +295,9 @@ class EmbeddingCache:
 
         This backs the CLIP folder exclusions: the caller passes the excluded
         roots and, when it also has inclusion overrides, those are kept even
-        when they sit inside an excluded root.  Broken sidecars are ignored
-        rather than deleted because their image path cannot be trusted.
-        Returns the number of entries removed.
+        when they sit inside an excluded root.  Malformed sidecars cannot
+        name their image, so they are removed with their sibling vector and
+        count as one removed entry.  Returns the number of entries removed.
         """
 
         blocked = [resolve_path(Path(folder)) for folder in folders]
@@ -320,15 +320,20 @@ class EmbeddingCache:
             for sidecar in sidecars:
                 if cancel is not None and cancel.is_set():
                     break
+                if sidecar.is_dir() and not sidecar.is_symlink():
+                    continue
                 metadata = self._read_metadata(sidecar)
                 recorded = metadata.get("path") if metadata else None
-                if not isinstance(recorded, str):
-                    continue
-                image = resolve_path(Path(recorded))
-                if not any(is_within(image, root) for root in blocked):
-                    continue
-                if any(is_within(image, root) for root in included):
-                    continue
+                if isinstance(recorded, str) and "\0" not in recorded:
+                    image = resolve_path(Path(recorded))
+                    if not any(
+                        is_within(image, root) for root in blocked
+                    ):
+                        continue
+                    if any(
+                        is_within(image, root) for root in included
+                    ):
+                        continue
                 removed_vector = self._unlink_entry(
                     sidecar.with_suffix(".npy")
                 )

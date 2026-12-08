@@ -40,13 +40,36 @@ def collect_folder_images(
     *,
     recursive: bool = True,
     cancel: threading.Event | None = None,
+    blocked_folders: Sequence[Path] = (),
+    included_folders: Sequence[Path] = (),
 ) -> tuple[dict[Path, list[Path]], list[str]]:
     """Collect images for each destination folder, recording unreadable ones.
 
     When *recursive* is true, an unreadable nested directory is recorded in
-    the returned error list but does not discard readable siblings.  Setting
-    *cancel* aborts the collection with ``InterruptedError``.
+    the returned error list but does not discard readable siblings.  Blocked
+    destination subtrees are pruned before they are walked unless an included
+    folder re-enables them.  Setting *cancel* aborts the collection with
+    ``InterruptedError``.
     """
+
+    blocked = [
+        resolve_path(Path(folder)) for folder in blocked_folders
+    ]
+    included = [
+        resolve_path(Path(folder)) for folder in included_folders
+    ]
+
+    def skip_dir(folder: Path) -> bool:
+        """True when *folder* is blocked and contains no inclusion override."""
+
+        if not blocked:
+            return False
+        folder = resolve_path(folder)
+        if not any(is_within(folder, root) for root in blocked):
+            return False
+        if any(is_within(folder, root) for root in included):
+            return False
+        return not any(is_within(root, folder) for root in included)
 
     images: dict[Path, list[Path]] = {}
     errors: list[str] = []
@@ -54,11 +77,17 @@ def collect_folder_images(
         if cancel is not None and cancel.is_set():
             raise InterruptedError("image discovery cancelled")
         folder = Path(folder)
+        if skip_dir(folder):
+            images[folder] = []
+            continue
         folder_errors: list[str] = []
         try:
             found = (
                 find_images_recursive(
-                    folder, errors=folder_errors, cancel=cancel
+                    folder,
+                    errors=folder_errors,
+                    cancel=cancel,
+                    skip_dir=skip_dir,
                 )
                 if recursive
                 else find_images(folder)
@@ -296,6 +325,8 @@ class _ScanJob:
         for path, vector in results.items():
             if path not in pending:
                 continue
+            if self._cancelled():
+                break
             try:
                 self.engine.cache.store(self.engine.model_id, path, vector)
             except (OSError, ValueError) as exc:
@@ -368,6 +399,8 @@ class _ScanJob:
             self.folders,
             recursive=self.recursive,
             cancel=self.cancel_event,
+            blocked_folders=self.blocked_folders,
+            included_folders=self.included_folders,
         )
         self.errors.extend(folder_errors)
 

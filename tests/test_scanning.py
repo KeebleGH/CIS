@@ -648,6 +648,41 @@ class ScanEngineTests(unittest.TestCase):
         self.assertEqual(len(errors), 1)
         self.assertIn(str(missing), errors[0])
 
+    def test_collect_folder_images_prunes_blocked_subtrees(self):
+        dest = self.root / "dest"
+        blocked = dest / "Blocked"
+        keep = self.make_image("dest/Keep/keep.jpg")
+        self.make_image("dest/Blocked/other.jpg")
+        self.make_image("dest/Blocked/deep/nested.jpg")
+
+        images, errors = collect_folder_images(
+            [dest], recursive=True, blocked_folders=[blocked]
+        )
+
+        found = [path for paths in images.values() for path in paths]
+        self.assertEqual(errors, [])
+        self.assertIn(keep, found)
+        self.assertFalse(
+            any(blocked in path.parents for path in found)
+        )
+
+    def test_collect_folder_images_keeps_included_subtrees(self):
+        dest = self.root / "dest"
+        blocked = dest / "Blocked"
+        allowed = self.make_image("dest/Blocked/Allowed/good.jpg")
+        self.make_image("dest/Blocked/Other/other.jpg")
+
+        images, errors = collect_folder_images(
+            [dest],
+            recursive=True,
+            blocked_folders=[blocked],
+            included_folders=[blocked / "Allowed"],
+        )
+
+        found = [path for paths in images.values() for path in paths]
+        self.assertEqual(errors, [])
+        self.assertEqual(found, [allowed])
+
     def test_engine_rejects_invalid_limits(self):
         with self.assertRaises(ValueError):
             ScanEngine(FakeEmbedder(), self.cache, top_folders=0)

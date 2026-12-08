@@ -99,6 +99,33 @@ class FindImagesRecursiveTests(unittest.TestCase):
             with self.assertRaises(OSError):
                 find_images_recursive(Path(tmp) / "nope")
 
+    def test_skip_dir_prunes_the_whole_subtree(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "a.jpg").write_bytes(b"a")
+            keep = root / "keep"
+            keep.mkdir()
+            (keep / "b.jpg").write_bytes(b"b")
+            skipped = root / "skip"
+            nested = skipped / "nested"
+            nested.mkdir(parents=True)
+            (skipped / "c.jpg").write_bytes(b"c")
+            (nested / "d.jpg").write_bytes(b"d")
+            visited = []
+
+            def skip_dir(path):
+                visited.append(path)
+                return path.name == "skip"
+
+            found = find_images_recursive(root, skip_dir=skip_dir)
+
+            self.assertEqual(
+                [path.relative_to(root).as_posix() for path in found],
+                ["a.jpg", "keep/b.jpg"],
+            )
+            self.assertIn(root / "skip", visited)
+            self.assertNotIn(root / "skip" / "nested", visited)
+
     def test_cancel_aborts_the_walk(self):
         import threading
 

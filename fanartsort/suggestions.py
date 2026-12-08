@@ -554,26 +554,42 @@ class SuggestionController:
         """Delete cached embeddings inside *blocked_folders*.
 
         *included_folders* keeps an override subtree that sits inside an
-        exclusion.  Returns the number of removed entries; caches without
-        the bounded-removal API are left untouched so older fakes and
-        caches keep working.
+        exclusion.  The current scan is cancelled and waited for first so it
+        cannot write a blocked embedding back after the purge.  Only the
+        installed model's cache is touched; the catalog currently provides a
+        single model.  Returns the number of removed entries; caches without
+        the bounded-removal API are left untouched so older fakes and caches
+        keep working.
         """
 
         folders = [Path(folder) for folder in blocked_folders]
         if not folders:
             return 0
-        cache = self._cache_or_default()
-        remove = getattr(cache, "remove_under", None)
-        if not callable(remove):
-            return 0
-        included = [Path(folder) for folder in included_folders]
-        if included:
-            removed = remove(
-                self._spec.id, folders, included_folders=included
-            )
-        else:
-            removed = remove(self._spec.id, folders)
-        return int(removed or 0)
+        with self._lock:
+            if self._closed or self._maintenance:
+                return 0
+            self._maintenance = True
+            self._request = None
+            self._active_request = None
+            self._scan_token += 1
+            engine = self._engine
+        try:
+            cache = self._cache_or_default()
+            self._stop_scan(engine)
+            remove = getattr(cache, "remove_under", None)
+            if not callable(remove):
+                return 0
+            included = [Path(folder) for folder in included_folders]
+            if included:
+                removed = remove(
+                    self._spec.id, folders, included_folders=included
+                )
+            else:
+                removed = remove(self._spec.id, folders)
+            return int(removed or 0)
+        finally:
+            with self._lock:
+                self._maintenance = False
 
     def relocate_cached_image(
         self, source: Path, destination: Path
@@ -1025,19 +1041,13 @@ class SuggestionController:
                     or self._active_request is not request
                 ):
                     return
-                scan_kwargs = {}
-                if request.blocked_folders:
-                    scan_kwargs["blocked_folders"] = request.blocked_folders
-                    if request.included_folders:
-                        scan_kwargs["included_folders"] = (
-                            request.included_folders
-                        )
                 engine.start(
                     request.query,
                     upcoming=request.upcoming,
                     folders=request.folders,
                     recursive=request.recursive,
-                    **scan_kwargs,
+                    blocked_folders=request.blocked_folders,
+                    included_folders=request.included_folders,
                 )
                 self._active_request = request
         except Exception as exc:  # noqa: BLE001 - surfaced as a UI state

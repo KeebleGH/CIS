@@ -696,7 +696,7 @@ class SuggestionScanTests(unittest.TestCase):
             window.messages, ["No destination folders to scan."]
         )
 
-    def test_start_scan_forwards_only_destination_folders(self):
+    def test_start_scan_forwards_destination_folders_and_filters(self):
         suggestions = self.FakeSuggestions()
         window = self.make_scan_window(suggestions)
         folder = self.dest / "Tamsy"
@@ -710,8 +710,17 @@ class SuggestionScanTests(unittest.TestCase):
         self.assertEqual(query, self.query)
         self.assertEqual(kwargs["folders"], (folder,))
         self.assertTrue(kwargs["recursive"])
+        self.assertEqual(kwargs["blocked_folders"], ())
+        self.assertEqual(kwargs["included_folders"], ())
         self.assertEqual(
-            set(kwargs), {"upcoming", "folders", "recursive"}
+            set(kwargs),
+            {
+                "upcoming",
+                "folders",
+                "recursive",
+                "blocked_folders",
+                "included_folders",
+            },
         )
 
     def test_start_scan_drops_excluded_destination_folders(self):
@@ -731,7 +740,7 @@ class SuggestionScanTests(unittest.TestCase):
         _, kwargs = suggestions.request_scan_calls[0]
         self.assertEqual(kwargs["folders"], (kept,))
         self.assertEqual(kwargs["blocked_folders"], (blocked.resolve(),))
-        self.assertNotIn("included_folders", kwargs)
+        self.assertEqual(kwargs["included_folders"], ())
 
     def test_start_scan_keeps_a_blocked_destination_with_an_included_tree(self):
         suggestions = self.FakeSuggestions()
@@ -918,6 +927,13 @@ class ClipFolderFilterTests(unittest.TestCase):
         window._toast = lambda message, timeout=2: window.toasts.append(
             message
         )
+        window.maintenance_calls = []
+
+        def start_maintenance(heading, work, done, *, destructive=False):
+            window.maintenance_calls.append((heading, destructive))
+            done(work())
+
+        window._start_clip_maintenance = start_maintenance
         window._clip_maintenance_running = False
         window._clip_destructive_running = False
         return window
@@ -941,6 +957,10 @@ class ClipFolderFilterTests(unittest.TestCase):
         )
         self.assertEqual(window.saved, [window._settings])
         self.assertEqual(removed, [((resolved,), {})])
+        self.assertEqual(
+            window.maintenance_calls,
+            [("Couldn't update the embedding cache", True)],
+        )
         self.assertEqual(window.rescans, [True])
 
     def test_adding_an_inclusion_only_saves_and_rescans(self):
@@ -962,6 +982,7 @@ class ClipFolderFilterTests(unittest.TestCase):
         )
         self.assertEqual(len(window.saved), 1)
         self.assertEqual(removed, [])
+        self.assertEqual(window.maintenance_calls, [])
         self.assertEqual(window.rescans, [True])
 
     def test_adding_an_exclusion_keeps_the_included_cache_subtree(self):
@@ -987,6 +1008,68 @@ class ClipFolderFilterTests(unittest.TestCase):
                     (self.folder.resolve(),),
                     {"included_folders": (self.included.resolve(),)},
                 )
+            ],
+        )
+        self.assertEqual(
+            window.maintenance_calls,
+            [("Couldn't update the embedding cache", True)],
+        )
+        self.assertEqual(window.rescans, [True])
+
+    def test_removing_an_inclusion_purges_the_newly_blocked_subtree(self):
+        window = self.make_window()
+        window._settings = Settings(
+            clip_exclude_folders=(str(self.folder.resolve()),),
+            clip_include_folders=(str(self.included.resolve()),),
+        )
+        removed = []
+        window._suggestions = SimpleNamespace(
+            remove_blocked_folders=lambda folders, **kwargs: removed.append(
+                (tuple(folders), kwargs)
+            )
+        )
+
+        MainWindow._remove_clip_filter_folder(
+            window, "include", self.included
+        )
+
+        self.assertEqual(
+            window._settings.clip_include_folders, ()
+        )
+        self.assertEqual(
+            removed, [((self.folder.resolve(),), {})]
+        )
+        self.assertEqual(
+            window.maintenance_calls,
+            [("Couldn't update the embedding cache", True)],
+        )
+        self.assertEqual(window.rescans, [True])
+
+    def test_filter_mutations_refuse_while_maintenance_runs(self):
+        window = self.make_window()
+        window._clip_maintenance_running = True
+        window._suggestions = SimpleNamespace(
+            remove_blocked_folders=lambda *args, **kwargs: self.fail(
+                "cache must not be touched during maintenance"
+            )
+        )
+
+        MainWindow._add_clip_filter_folder(
+            window, "exclude", self.folder
+        )
+        MainWindow._remove_clip_filter_folder(
+            window, "include", self.included
+        )
+
+        self.assertEqual(window._settings, Settings())
+        self.assertEqual(window.saved, [])
+        self.assertEqual(window.maintenance_calls, [])
+        self.assertEqual(window.rescans, [])
+        self.assertEqual(
+            window.toasts,
+            [
+                "Wait for CLIP maintenance to finish.",
+                "Wait for CLIP maintenance to finish.",
             ],
         )
 
@@ -1035,6 +1118,7 @@ class ClipFolderFilterTests(unittest.TestCase):
             (str(self.included.resolve()),),
         )
         self.assertEqual(len(window.saved), 1)
+        self.assertEqual(window.maintenance_calls, [])
         self.assertEqual(window.rescans, [True])
 
     def test_filter_chooser_reuses_the_folder_picker_pattern(self):
@@ -1138,6 +1222,18 @@ class CacheRelocationTests(unittest.TestCase):
         )
         self.assertEqual(window._undo_stack[-1].destination, destination)
 
+    def test_move_to_a_blocked_destination_skips_relocation(self):
+        suggestions = self.FakeSuggestions()
+        window = self.make_window(suggestions)
+        window._settings = Settings(
+            clip_exclude_folders=(str(self.target.resolve()),)
+        )
+
+        MainWindow._move_to(window, self.target)
+
+        self.assertTrue((self.target / "a.jpg").is_file())
+        self.assertEqual(suggestions.relocations, [])
+
     def test_failed_move_does_not_touch_the_cache(self):
         suggestions = self.FakeSuggestions()
         window = self.make_window(suggestions)
@@ -1168,6 +1264,23 @@ class CacheRelocationTests(unittest.TestCase):
         self.assertEqual(
             suggestions.relocations, [(destination, self.image)]
         )
+
+    def test_undo_into_a_blocked_folder_skips_relocation(self):
+        suggestions = self.FakeSuggestions()
+        window = self.make_window(suggestions)
+        window._settings = Settings(
+            clip_exclude_folders=(str(self.source.resolve()),)
+        )
+        destination = self.target / "a.jpg"
+        self.image.rename(destination)
+        window.images = []
+        window.sorted_count = 1
+        window._undo_stack = [MoveRecord(self.image, destination)]
+
+        MainWindow.undo_last(window)
+
+        self.assertTrue(self.image.is_file())
+        self.assertEqual(suggestions.relocations, [])
 
     def test_undo_survives_a_failing_relocation(self):
         suggestions = self.FakeSuggestions()
@@ -1637,6 +1750,10 @@ class ClipDialogTests(unittest.TestCase):
         window._clip_delete_rescan_row = self.FakeRow()
         window._clip_prune_row = self.FakeRow()
         window._clip_cache_folder_row = self.FakeRow()
+        window._clip_filter_action_rows = [
+            self.FakeRow(),
+            self.FakeRow(),
+        ]
         window._clip_download_percent_label = self.FakeLabel()
         window._clip_download_speed_label = self.FakeLabel()
         window._clip_download_progress = self.FakeProgressBar()
@@ -1779,12 +1896,34 @@ class ClipDialogTests(unittest.TestCase):
             '"Excluded folders"',
             '"Included folders"',
             '"Add folder…"',
-            "Re-enable a subfolder",
+            "Re-enable a destination subfolder",
         ):
             self.assertIn(text, source)
         self.assertLess(
             source.index('"Excluded folders"'),
             source.index('"Included folders"'),
+        )
+
+    def test_dialog_maintenance_disables_folder_filter_rows(self):
+        suggestions = self.FakeSuggestions(installed=True)
+        window = self.make_window(suggestions)
+
+        self.refresh_dialog(window)
+        self.assertTrue(
+            all(
+                row.sensitive is True
+                for row in window._clip_filter_action_rows
+            )
+        )
+
+        window._clip_maintenance_running = True
+        self.refresh_dialog(window)
+
+        self.assertTrue(
+            all(
+                row.sensitive is False
+                for row in window._clip_filter_action_rows
+            )
         )
 
     def test_opening_the_dialog_scrolls_to_the_top_before_presenting(self):

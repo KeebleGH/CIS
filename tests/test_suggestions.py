@@ -288,15 +288,13 @@ class FakeEngine:
             "upcoming": tuple(Path(path) for path in upcoming),
             "folders": tuple(Path(folder) for folder in folders),
             "recursive": recursive,
-        }
-        if blocked_folders:
-            start["blocked_folders"] = tuple(
+            "blocked_folders": tuple(
                 Path(folder) for folder in blocked_folders
-            )
-        if included_folders:
-            start["included_folders"] = tuple(
+            ),
+            "included_folders": tuple(
                 Path(folder) for folder in included_folders
-            )
+            ),
+        }
         self.starts.append(start)
 
     def cancel(self):
@@ -422,8 +420,18 @@ class SuggestionControllerTests(unittest.TestCase):
             start["upcoming"], (self.root / "unsorted" / "q2.jpg",)
         )
         self.assertTrue(start["recursive"])
+        self.assertEqual(start["blocked_folders"], ())
+        self.assertEqual(start["included_folders"], ())
         self.assertEqual(
-            set(start), {"query", "upcoming", "folders", "recursive"}
+            set(start),
+            {
+                "query",
+                "upcoming",
+                "folders",
+                "recursive",
+                "blocked_folders",
+                "included_folders",
+            },
         )
 
         phases = [update.phase for update in self.updates]
@@ -1246,6 +1254,55 @@ class SuggestionControllerTests(unittest.TestCase):
         )
         self.assertEqual(controller.remove_blocked_folders([]), 0)
         self.assertEqual(len(cache.remove_under_calls), 1)
+
+    def test_remove_blocked_folders_cancels_and_waits_for_the_scan(self):
+        class WaitingEngine(FakeEngine):
+            def __init__(self, embedder, cache, *, on_update=None):
+                super().__init__(embedder, cache, on_update=on_update)
+                self.waited = False
+
+            def cancel(self, *, wait=False):
+                self.cancel_count += 1
+                self.waited = wait
+
+        cache = FakeCache()
+        controller = self.make_controller(
+            cache_factory=lambda: cache,
+            engine_factory=WaitingEngine,
+        )
+        self.request(controller)
+        engine = self.wait_for_engine()
+        self.updates.clear()
+        seen_maintenance = []
+        remove_under = cache.remove_under
+
+        def checked_remove(*args, **kwargs):
+            seen_maintenance.append(controller.is_maintaining)
+            return remove_under(*args, **kwargs)
+
+        cache.remove_under = checked_remove
+        excluded = self.folders[0] / "Private"
+
+        self.assertEqual(
+            controller.remove_blocked_folders([excluded]), 1
+        )
+
+        self.assertTrue(engine.waited)
+        self.assertEqual(seen_maintenance, [True])
+        self.assertIsNone(controller._request)
+        self.assertFalse(controller.is_maintaining)
+        self.assertEqual(cache.remove_under_calls[0]["folders"], (excluded,))
+
+        engine.emit(
+            make_snapshot(
+                self.query,
+                matches=[make_match(self.folders[0], 0.9)],
+                embedded=1,
+                total=1,
+                complete=True,
+            )
+        )
+        self.assertEqual(self.updates, [])
 
     def test_remove_blocked_folders_tolerates_a_cache_without_the_api(self):
         controller = self.make_controller(
