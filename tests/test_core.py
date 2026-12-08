@@ -147,6 +147,17 @@ class FindFoldersTests(unittest.TestCase):
             )
             self.assertIn("Unsorted", [path.name for path in find_folders(root)])
 
+    def test_self_referential_child_is_skipped(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "collection"
+            root.mkdir()
+            (root / "Real").mkdir()
+            (root / "Self").symlink_to(root, target_is_directory=True)
+
+            found = [path.name for path in find_folders(root)]
+
+            self.assertEqual(found, ["Real"])
+
     def test_missing_root_raises(self):
         with tempfile.TemporaryDirectory() as tmp:
             with self.assertRaises(OSError):

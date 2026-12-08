@@ -188,17 +188,33 @@ def find_folders(root: Path, exclude: Path | None = None) -> list[Path]:
     """Return the visible subfolders of *root*, in natural order.
 
     *exclude* is skipped when it is one of the subfolders (this keeps the
-    folder being sorted from appearing as a destination). ``OSError`` is
+    folder being sorted from appearing as a destination).  A child that
+    resolves back to *root* is also skipped, so a self-referential symlink
+    cannot make the root itself look like a destination. ``OSError`` is
     propagated so the caller can report an unreadable folder.
     """
 
     excluded = exclude.resolve() if exclude is not None else None
+    try:
+        resolved_root: Path | None = root.resolve()
+    except (OSError, RuntimeError, ValueError):
+        resolved_root = None
+
+    def resolves_to_root(entry: Path) -> bool:
+        if resolved_root is None:
+            return False
+        try:
+            return entry.resolve() == resolved_root
+        except (OSError, RuntimeError, ValueError):
+            return False
+
     folders = [
         entry
         for entry in root.iterdir()
         if not entry.name.startswith(".")
         and entry.is_dir()
         and (excluded is None or entry.resolve() != excluded)
+        and not resolves_to_root(entry)
     ]
     folders.sort(key=lambda path: natural_key(path.name))
     return folders

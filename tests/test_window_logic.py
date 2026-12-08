@@ -60,7 +60,6 @@ class SuggestionUpdateFilterTests(unittest.TestCase):
         self.window.index = 0
         self.window.folder = self.query.parent
         self.window.dest_root = self.folder_a.parent
-        self.window._cache_suggestions_enabled = False
         self.window._dest_folders = [self.folder_a]
         self.window.stack = SimpleNamespace(
             get_visible_child_name=lambda: "viewer"
@@ -128,58 +127,53 @@ class SuggestionUpdateFilterTests(unittest.TestCase):
         self.assertFalse(self.apply(update))
         self.assertEqual(self.rendered, [])
 
-    def test_rejects_match_from_folder_no_longer_a_destination(self):
-        update = self.update(folder=self.folder_b)
+    def test_rejects_match_from_a_previous_destination_root(self):
+        old_leaf = self.root / "old-dest" / "Leaf"
+        old_leaf.mkdir(parents=True)
+        update = self.update(folder=old_leaf)
 
         self.assertFalse(self.apply(update))
         self.assertEqual(self.rendered, [])
 
-    def test_rejects_nested_and_external_matches_when_all_folders_is_off(self):
+    def test_accepts_nested_matches_inside_the_destination_tree(self):
         nested = self.folder_a / "Nested"
         nested.mkdir()
-        external = self.root / "elsewhere" / "Leaf"
-        external.mkdir(parents=True)
         update = SuggestionUpdate(
             phase=PHASE_READY,
             query=self.query,
-            matches=(
-                SuggestionMatch(folder=nested, score=0.9),
-                SuggestionMatch(folder=external, score=0.8),
-            ),
+            matches=(SuggestionMatch(folder=nested, score=0.9),),
             sequence=2,
         )
 
         self.assertFalse(self.apply(update))
-        self.assertEqual(self.rendered, [])
-
-    def test_accepts_nested_and_external_matches_when_all_folders_is_on(self):
-        self.window._cache_suggestions_enabled = True
-        nested = self.folder_a / "Nested"
-        nested.mkdir()
-        external = self.root / "elsewhere" / "Leaf"
-        external.mkdir(parents=True)
-        update = SuggestionUpdate(
-            phase=PHASE_READY,
-            query=self.query,
-            matches=(
-                SuggestionMatch(folder=nested, score=0.9),
-                SuggestionMatch(folder=external, score=0.8),
-            ),
-            sequence=2,
-        )
-
-        self.assertFalse(self.apply(update))
-
         self.assertEqual(len(self.rendered), 1)
         self.assertEqual(
-            [match.folder for match in self.rendered[0][1]],
-            [nested, external],
+            [match.folder for match in self.rendered[0][1]], [nested]
         )
 
-    def test_all_folders_on_still_rejects_source_tree_and_root_ancestors(self):
-        self.window._cache_suggestions_enabled = True
+    def test_rejects_external_matches_even_when_destinations_are_nested(self):
+        nested = self.folder_a / "Nested"
+        nested.mkdir()
+        external = self.root / "elsewhere" / "Leaf"
+        external.mkdir(parents=True)
+        update = SuggestionUpdate(
+            phase=PHASE_READY,
+            query=self.query,
+            matches=(
+                SuggestionMatch(folder=nested, score=0.9),
+                SuggestionMatch(folder=external, score=0.8),
+            ),
+            sequence=2,
+        )
+
+        self.assertFalse(self.apply(update))
+        self.assertEqual(self.rendered, [])
+
+    def test_rejects_source_tree_and_root_ancestors(self):
         self.window.dest_root = self.root / "collection" / "dest"
-        self.window.dest_root.mkdir(parents=True)
+        series = self.window.dest_root / "Series"
+        series.mkdir(parents=True)
+        self.window._dest_folders = [series]
         source = self.query.parent
 
         nested_source = source / "sub" / "Leaf"
@@ -199,7 +193,7 @@ class SuggestionUpdateFilterTests(unittest.TestCase):
                     )
                 )
 
-        accepted = self.window.dest_root / "Series" / "Tamsy"
+        accepted = series / "Tamsy"
         accepted.mkdir(parents=True)
         self.assertTrue(
             self.window._suggestion_matches_allowed(
@@ -207,30 +201,134 @@ class SuggestionUpdateFilterTests(unittest.TestCase):
             )
         )
 
-    def test_suggestion_parent_label_explains_nested_and_external_rows(self):
+    def test_accepts_leaves_below_a_symlinked_destination_child(self):
+        # The scanner resolves leaves, so a destination child that links to
+        # another location produces candidates under its real target.  The
+        # window must resolve the child too or it would drop the whole update.
+        collection = self.root / "collection"
+        art = self.root / "art"
+        art.mkdir(parents=True)
+        link = collection / "Link"
+        link.parent.mkdir(parents=True, exist_ok=True)
+        link.symlink_to(art, target_is_directory=True)
+        leaf = art / "Series" / "Tamsy"
+        leaf.mkdir(parents=True)
+        self.window.dest_root = collection
+        self.window._dest_folders = [link]
+
+        self.assertTrue(
+            self.window._suggestion_matches_allowed(
+                (SuggestionMatch(folder=leaf, score=0.5),)
+            )
+        )
+
+    def test_rejects_the_destination_root_even_from_a_self_link(self):
+        self_link = self.window.dest_root / "Self"
+        self_link.symlink_to(
+            self.window.dest_root, target_is_directory=True
+        )
+        legitimate = self.window.dest_root / "Series"
+        legitimate.mkdir()
+        self.window._dest_folders = [self_link, legitimate]
+
+        self.assertFalse(
+            self.window._suggestion_matches_allowed(
+                (SuggestionMatch(folder=self.window.dest_root, score=0.9),)
+            )
+        )
+        leaf = legitimate / "Tamsy"
+        leaf.mkdir()
+        self.assertTrue(
+            self.window._suggestion_matches_allowed(
+                (SuggestionMatch(folder=leaf, score=0.8),)
+            )
+        )
+
+    def test_rejects_source_tree_nested_under_an_allowed_destination(self):
+        # Put the source inside a known destination child so the allowed-root
+        # rule cannot be what rejects it; only the source checks can.
+        source = self.folder_a / "Unsorted"
+        source.mkdir()
+        query = source / "q1.jpg"
+        query.write_bytes(b"query")
+        self.window.folder = source
+        self.window.images = [query]
+        self.window.index = 0
+
+        rejected = (
+            self.folder_a,  # source ancestor, still an allowed root
+            source,  # the source folder itself
+            source / "sub",  # inside the source subtree
+        )
+        for folder in rejected:
+            with self.subTest(folder=folder):
+                self.assertFalse(
+                    self.window._suggestion_matches_allowed(
+                        (SuggestionMatch(folder=folder, score=0.5),)
+                    )
+                )
+
+        accepted = self.folder_a / "Other"
+        accepted.mkdir()
+        self.assertTrue(
+            self.window._suggestion_matches_allowed(
+                (SuggestionMatch(folder=accepted, score=0.5),)
+            )
+        )
+
+    def test_rejects_a_destination_sibling_not_listed_as_a_child(self):
+        other = self.window.dest_root / "Other"
+        other.mkdir()
+
+        self.assertFalse(
+            self.window._suggestion_matches_allowed(
+                (SuggestionMatch(folder=other, score=0.5),)
+            )
+        )
+
+    def test_suggestion_parent_label_explains_nested_rows(self):
         direct = self.window.dest_root / "Tamsy"
         direct.mkdir()
         nested = self.window.dest_root / "gachiakuta" / "Tamsy"
         nested.mkdir(parents=True)
-        external = self.root / "elsewhere" / "Leaf"
-        external.mkdir(parents=True)
+        stray = self.root / "elsewhere" / "Leaf"
+        stray.mkdir(parents=True)
 
         self.assertIsNone(self.window._suggestion_parent_label(direct))
         self.assertEqual(
             self.window._suggestion_parent_label(nested), "gachiakuta"
         )
+        # A stray folder outside the root should never reach the UI, but the
+        # fallback still renders it without raising for stale data.
         self.assertEqual(
-            self.window._suggestion_parent_label(external),
-            str(external.parent),
+            self.window._suggestion_parent_label(stray),
+            str(stray.parent),
         )
 
-    def test_empty_match_list_is_allowed_in_both_modes(self):
-        for enabled in (False, True):
-            with self.subTest(enabled=enabled):
-                self.window._cache_suggestions_enabled = enabled
-                self.assertTrue(
-                    self.window._suggestion_matches_allowed(())
-                )
+    def test_suggestion_parent_label_uses_the_symlinked_child_name(self):
+        collection = self.root / "collection"
+        art = self.root / "art"
+        art.mkdir(parents=True)
+        link = collection / "Link"
+        link.parent.mkdir(parents=True, exist_ok=True)
+        link.symlink_to(art, target_is_directory=True)
+        self.window.dest_root = collection
+        self.window._dest_folders = [link]
+
+        nested = art / "Series" / "Tamsy"
+        nested.mkdir(parents=True)
+        direct = art / "Other"
+        direct.mkdir()
+
+        self.assertEqual(
+            self.window._suggestion_parent_label(nested), "Link/Series"
+        )
+        self.assertEqual(
+            self.window._suggestion_parent_label(direct), "Link"
+        )
+
+    def test_empty_match_list_is_allowed(self):
+        self.assertTrue(self.window._suggestion_matches_allowed(()))
 
     def test_malformed_matches_are_rejected_without_raising(self):
         malformed = (
@@ -239,16 +337,13 @@ class SuggestionUpdateFilterTests(unittest.TestCase):
             SimpleNamespace(folder=None),
             SimpleNamespace(),
         )
-        for enabled in (False, True):
-            self.window._cache_suggestions_enabled = enabled
-            for match in malformed:
-                with self.subTest(enabled=enabled, match=match):
-                    self.assertFalse(
-                        self.window._suggestion_matches_allowed((match,))
-                    )
+        for match in malformed:
+            with self.subTest(match=match):
+                self.assertFalse(
+                    self.window._suggestion_matches_allowed((match,))
+                )
 
     def test_malformed_snapshot_is_ignored_by_the_update_filter(self):
-        self.window._cache_suggestions_enabled = True
         update = SuggestionUpdate(
             phase=PHASE_READY,
             query=self.query,
@@ -259,10 +354,11 @@ class SuggestionUpdateFilterTests(unittest.TestCase):
         self.assertFalse(self.apply(update))
         self.assertEqual(self.rendered, [])
 
-    def test_all_folders_on_rejects_the_query_image_path(self):
-        self.window._cache_suggestions_enabled = True
-        # With no source folder the source-subtree check cannot catch this;
-        # the explicit query check must.
+    def test_rejects_the_query_image_path(self):
+        # Make the query a descendant of an allowed destination and remove the
+        # source folder so only the explicit query check can reject it.
+        self.window.dest_root = self.root
+        self.window._dest_folders = [self.root]
         self.window.folder = None
 
         self.assertFalse(
@@ -271,8 +367,18 @@ class SuggestionUpdateFilterTests(unittest.TestCase):
             )
         )
 
-    def test_all_folders_on_resolves_symlinks_before_validating(self):
-        self.window._cache_suggestions_enabled = True
+    def test_rejects_matches_without_a_destination_root(self):
+        self.window.dest_root = None
+
+        self.assertFalse(
+            self.window._suggestion_matches_allowed(
+                (SuggestionMatch(folder=self.folder_a, score=0.5),)
+            )
+        )
+        # Nothing to validate is still allowed (for example an empty scan).
+        self.assertTrue(self.window._suggestion_matches_allowed(()))
+
+    def test_resolves_symlinks_before_validating(self):
         source_link = self.root / "source-link"
         source_link.symlink_to(self.query.parent, target_is_directory=True)
         leaf = self.folder_a / "Series" / "Tamsy"
@@ -291,9 +397,7 @@ class SuggestionUpdateFilterTests(unittest.TestCase):
             )
         )
 
-    def test_all_folders_on_rejects_unresolvable_matches(self):
-        self.window._cache_suggestions_enabled = True
-
+    def test_rejects_unresolvable_matches(self):
         with mock.patch.object(
             Path, "resolve", side_effect=OSError("symlink loop")
         ):
@@ -303,9 +407,8 @@ class SuggestionUpdateFilterTests(unittest.TestCase):
                 )
             )
 
-    def test_all_folders_on_tolerates_a_folder_that_vanished(self):
-        self.window._cache_suggestions_enabled = True
-        vanished = self.window.dest_root / "Series" / "Gone"
+    def test_tolerates_a_folder_that_vanished(self):
+        vanished = self.folder_a / "Gone"
 
         # Resolution is non-strict: a folder deleted between the scan and the
         # render is harmless here, and clicking it reports a move error.
@@ -423,11 +526,10 @@ class SuggestionUpdateFilterTests(unittest.TestCase):
 
 
 @unittest.skipIf(MainWindow is None, "GTK/libadwaita is not available")
-class CacheSuggestionToggleTests(unittest.TestCase):
+class SuggestionScanTests(unittest.TestCase):
     class FakeSuggestions:
         def __init__(self, *, request_result=True):
             self.request_scan_calls = []
-            self.invalidate_calls = 0
             self.relocations = []
             self.relocate_error = None
             self.is_maintaining = False
@@ -437,9 +539,6 @@ class CacheSuggestionToggleTests(unittest.TestCase):
         def request_scan(self, query, **kwargs):
             self.request_scan_calls.append((query, kwargs))
             return self.request_result
-
-        def invalidate_cache_corpus(self):
-            self.invalidate_calls += 1
 
         def relocate_cached_image(self, source, destination):
             self.relocations.append((Path(source), Path(destination)))
@@ -461,12 +560,11 @@ class CacheSuggestionToggleTests(unittest.TestCase):
         self.query = self.source / "q1.jpg"
         self.query.write_bytes(b"query")
 
-    def make_scan_window(self, suggestions, *, enabled):
+    def make_scan_window(self, suggestions):
         window = MainWindow.__new__(MainWindow)
         window._closed = False
         window._suggestion_timer_id = None
         window._suggestions = suggestions
-        window._cache_suggestions_enabled = enabled
         window.images = [self.query]
         window.index = 0
         window._dest_folders = []
@@ -480,17 +578,6 @@ class CacheSuggestionToggleTests(unittest.TestCase):
         window._show_suggestion_notice = window.messages.append
         return window
 
-    def test_load_preferences_restores_the_saved_switch(self):
-        window = MainWindow.__new__(MainWindow)
-        saved = Settings(whole_cache_suggestions=True)
-        with mock.patch.object(
-            window_module, "load_settings", lambda: saved
-        ):
-            MainWindow._load_preferences(window)
-
-        self.assertTrue(window._cache_suggestions_enabled)
-        self.assertEqual(window._settings, saved)
-
     def test_load_preferences_falls_back_to_defaults_on_failure(self):
         window = MainWindow.__new__(MainWindow)
         with mock.patch.object(
@@ -499,127 +586,11 @@ class CacheSuggestionToggleTests(unittest.TestCase):
             with mock.patch.object(window_module.ml_env, "log"):
                 MainWindow._load_preferences(window)
 
-        self.assertFalse(window._cache_suggestions_enabled)
         self.assertEqual(window._settings, Settings())
-
-    def test_toggling_persists_invalidates_and_reschedules(self):
-        window = MainWindow.__new__(MainWindow)
-        window._cache_suggestions_enabled = False
-        window._settings = Settings()
-        suggestions = self.FakeSuggestions()
-        window._suggestions = suggestions
-        restarted = []
-        window._restart_suggestions_if_viewing = (
-            lambda: restarted.append(True)
-        )
-        saved = []
-
-        with mock.patch.object(
-            window_module,
-            "save_settings",
-            lambda settings: saved.append(settings),
-        ):
-            result = MainWindow._on_cache_suggestions_toggled(
-                window, None, True
-            )
-
-        self.assertFalse(result)
-        self.assertTrue(window._cache_suggestions_enabled)
-        self.assertEqual(saved, [Settings(whole_cache_suggestions=True)])
-        self.assertEqual(window._settings, saved[0])
-        self.assertEqual(suggestions.invalidate_calls, 1)
-        self.assertEqual(restarted, [True])
-
-    def test_toggling_to_the_same_state_does_nothing(self):
-        window = MainWindow.__new__(MainWindow)
-        window._cache_suggestions_enabled = False
-        window._settings = Settings()
-        suggestions = self.FakeSuggestions()
-        window._suggestions = suggestions
-        restarted = []
-        window._restart_suggestions_if_viewing = (
-            lambda: restarted.append(True)
-        )
-        saved = []
-
-        with mock.patch.object(
-            window_module,
-            "save_settings",
-            lambda settings: saved.append(settings),
-        ):
-            MainWindow._on_cache_suggestions_toggled(window, None, False)
-
-        self.assertEqual(saved, [])
-        self.assertEqual(suggestions.invalidate_calls, 0)
-        self.assertEqual(restarted, [])
-
-    def test_save_failure_is_logged_and_does_not_raise(self):
-        window = MainWindow.__new__(MainWindow)
-        window._cache_suggestions_enabled = False
-        window._settings = Settings()
-        suggestions = self.FakeSuggestions()
-        window._suggestions = suggestions
-        window._restart_suggestions_if_viewing = lambda: None
-
-        with mock.patch.object(
-            window_module, "save_settings", side_effect=OSError("disk full")
-        ):
-            with mock.patch.object(window_module.ml_env, "log") as log:
-                MainWindow._on_cache_suggestions_toggled(
-                    window, None, True
-                )
-
-        self.assertTrue(window._cache_suggestions_enabled)
-        log.assert_called_once()
-
-    def test_toggling_without_settings_or_controller_is_safe(self):
-        window = MainWindow.__new__(MainWindow)
-        window._cache_suggestions_enabled = False
-        window._suggestions = None
-        window._restart_suggestions_if_viewing = lambda: None
-        saved = []
-
-        with mock.patch.object(
-            window_module,
-            "save_settings",
-            lambda settings: saved.append(settings),
-        ):
-            self.assertFalse(
-                MainWindow._on_cache_suggestions_toggled(window, None, True)
-            )
-
-        self.assertEqual(saved, [Settings(whole_cache_suggestions=True)])
-        self.assertEqual(window._settings, saved[0])
-
-    def test_toggling_survives_a_broken_corpus_invalidator(self):
-        class BrokenSuggestions(self.FakeSuggestions):
-            def invalidate_cache_corpus(self):
-                raise RuntimeError("controller closed")
-
-        window = MainWindow.__new__(MainWindow)
-        window._cache_suggestions_enabled = False
-        window._settings = Settings()
-        window._suggestions = BrokenSuggestions()
-        restarted = []
-        window._restart_suggestions_if_viewing = (
-            lambda: restarted.append(True)
-        )
-
-        with mock.patch.object(window_module, "save_settings"):
-            with mock.patch.object(window_module.ml_env, "log") as log:
-                self.assertFalse(
-                    MainWindow._on_cache_suggestions_toggled(
-                        window, None, True
-                    )
-                )
-
-        self.assertTrue(window._cache_suggestions_enabled)
-        self.assertEqual(restarted, [True])
-        log.assert_called_once()
 
     def test_restart_only_schedules_while_viewing_an_image(self):
         suggestions = self.FakeSuggestions()
-        window = self.make_scan_window(suggestions, enabled=True)
+        window = self.make_scan_window(suggestions)
         scheduled = []
         window._schedule_suggestions = lambda: scheduled.append(True)
 
@@ -639,23 +610,9 @@ class CacheSuggestionToggleTests(unittest.TestCase):
         MainWindow._restart_suggestions_if_viewing(window)
         self.assertEqual(scheduled, [True])
 
-    def test_start_scan_when_on_uses_the_whole_cache(self):
+    def test_start_scan_requires_destination_folders(self):
         suggestions = self.FakeSuggestions()
-        window = self.make_scan_window(suggestions, enabled=True)
-
-        self.assertFalse(MainWindow._start_suggestion_scan(window))
-
-        self.assertEqual(len(suggestions.request_scan_calls), 1)
-        query, kwargs = suggestions.request_scan_calls[0]
-        self.assertEqual(query, self.query)
-        self.assertTrue(kwargs["include_cached"])
-        self.assertEqual(kwargs["folders"], ())
-        self.assertEqual(kwargs["exclude_folders"], (self.dest,))
-        self.assertEqual(window.messages, [])
-
-    def test_start_scan_when_off_requires_destination_folders(self):
-        suggestions = self.FakeSuggestions()
-        window = self.make_scan_window(suggestions, enabled=False)
+        window = self.make_scan_window(suggestions)
 
         self.assertFalse(MainWindow._start_suggestion_scan(window))
 
@@ -664,9 +621,9 @@ class CacheSuggestionToggleTests(unittest.TestCase):
             window.messages, ["No destination folders to scan."]
         )
 
-    def test_start_scan_when_off_forwards_only_destination_folders(self):
+    def test_start_scan_forwards_only_destination_folders(self):
         suggestions = self.FakeSuggestions()
-        window = self.make_scan_window(suggestions, enabled=False)
+        window = self.make_scan_window(suggestions)
         folder = self.dest / "Tamsy"
         folder.mkdir()
         window._dest_folders = [folder]
@@ -676,13 +633,15 @@ class CacheSuggestionToggleTests(unittest.TestCase):
         self.assertEqual(len(suggestions.request_scan_calls), 1)
         query, kwargs = suggestions.request_scan_calls[0]
         self.assertEqual(query, self.query)
-        self.assertFalse(kwargs["include_cached"])
         self.assertEqual(kwargs["folders"], (folder,))
-        self.assertEqual(kwargs["exclude_folders"], (self.dest,))
+        self.assertTrue(kwargs["recursive"])
+        self.assertEqual(
+            set(kwargs), {"upcoming", "folders", "recursive"}
+        )
 
-    def test_start_scan_requires_a_destination_root_even_when_on(self):
+    def test_start_scan_requires_a_destination_root(self):
         suggestions = self.FakeSuggestions()
-        window = self.make_scan_window(suggestions, enabled=True)
+        window = self.make_scan_window(suggestions)
         window.dest_root = None
 
         self.assertFalse(MainWindow._start_suggestion_scan(window))
@@ -693,9 +652,10 @@ class CacheSuggestionToggleTests(unittest.TestCase):
             ["Choose a destination folder to get suggestions."],
         )
 
-    def test_scheduling_when_on_ignores_empty_destination_folders(self):
+    def test_scheduling_with_destination_folders_schedules_the_scan(self):
         suggestions = self.FakeSuggestions()
-        window = self.make_scan_window(suggestions, enabled=True)
+        window = self.make_scan_window(suggestions)
+        window._dest_folders = [self.dest / "Tamsy"]
         window._cancel_suggestions = lambda: None
         window._reset_suggestion_panel = lambda: None
         scheduled = []
@@ -710,9 +670,9 @@ class CacheSuggestionToggleTests(unittest.TestCase):
         self.assertEqual(window._suggestion_timer_id, 42)
         self.assertEqual(scheduled, [(150, window._start_suggestion_scan)])
 
-    def test_scheduling_when_off_still_requires_destination_folders(self):
+    def test_scheduling_requires_destination_folders(self):
         suggestions = self.FakeSuggestions()
-        window = self.make_scan_window(suggestions, enabled=False)
+        window = self.make_scan_window(suggestions)
         window._cancel_suggestions = lambda: None
         window._reset_suggestion_panel = lambda: None
 
@@ -723,9 +683,9 @@ class CacheSuggestionToggleTests(unittest.TestCase):
             window.messages, ["No destination folders to scan."]
         )
 
-    def test_scheduling_when_on_still_requires_a_destination_root(self):
+    def test_scheduling_requires_a_destination_root(self):
         suggestions = self.FakeSuggestions()
-        window = self.make_scan_window(suggestions, enabled=True)
+        window = self.make_scan_window(suggestions)
         window.dest_root = None
         window._cancel_suggestions = lambda: None
         window._reset_suggestion_panel = lambda: None
@@ -745,18 +705,21 @@ class CacheSuggestionToggleTests(unittest.TestCase):
             ["Choose a destination folder to get suggestions."],
         )
 
-    def test_sidebar_header_offers_the_all_folders_switch(self):
+    def test_sidebar_header_has_no_all_folders_switch(self):
         source = inspect.getsource(MainWindow._build_suggestions_section)
 
         self.assertIn('"Suggested folders"', source)
-        self.assertIn('"All folders"', source)
-        self.assertIn("Gtk.Switch()", source)
-        self.assertIn('"state-set"', source)
-        self.assertIn("_on_cache_suggestions_toggled", source)
         self.assertIn("suggestion_spinner", source)
-        self.assertIn(
-            "gachiakuta/Tamsy while sorting Twitter downloads",
-            window_module._CACHE_SUGGESTIONS_TOOLTIP,
+        for absent in (
+            '"All folders"',
+            "Gtk.Switch()",
+            '"state-set"',
+            "_on_cache_suggestions_toggled",
+            "cache_suggestions_switch",
+        ):
+            self.assertNotIn(absent, source)
+        self.assertFalse(
+            hasattr(window_module, "_CACHE_SUGGESTIONS_TOOLTIP")
         )
 
     def test_preferences_load_before_the_ui_is_built(self):
@@ -767,20 +730,10 @@ class CacheSuggestionToggleTests(unittest.TestCase):
             source.index("self._build_ui()"),
         )
 
-    def test_switch_initial_state_is_set_before_wiring_the_handler(self):
-        # Gtk.Switch.set_active() emits state-set, so wiring the handler first
-        # would save/rescan during construction when the saved state is on.
-        source = inspect.getsource(MainWindow._build_suggestions_section)
-
-        self.assertLess(
-            source.index(".set_active("),
-            source.index('"state-set"'),
-        )
-
 
 @unittest.skipIf(MainWindow is None, "GTK/libadwaita is not available")
 class CacheRelocationTests(unittest.TestCase):
-    class FakeSuggestions(CacheSuggestionToggleTests.FakeSuggestions):
+    class FakeSuggestions(SuggestionScanTests.FakeSuggestions):
         pass
 
     def setUp(self):
@@ -1122,21 +1075,6 @@ class RefreshFilesTests(unittest.TestCase):
         MainWindow.refresh_files(window)
 
         self.assertEqual(window._dest_folders, [first, second])
-
-    def test_rescan_invalidates_the_cache_corpus(self):
-        self.add_image("a.jpg")
-        window = self.make_window()
-        calls = []
-
-        class FakeSuggestions:
-            def invalidate_cache_corpus(self):
-                calls.append(True)
-
-        window._suggestions = FakeSuggestions()
-
-        MainWindow.refresh_files(window)
-
-        self.assertEqual(calls, [True])
 
     def test_rescan_shows_the_empty_state_when_the_source_is_empty(self):
         image = self.add_image("a.jpg")

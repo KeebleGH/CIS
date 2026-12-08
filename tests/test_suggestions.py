@@ -249,8 +249,6 @@ class FakeEngine:
         self.starts = []
         self.cancel_count = 0
         self.close_count = 0
-        self.invalidate_count = 0
-        self.relocations = []
         FakeEngine.instances.append(self)
 
     def start(
@@ -260,8 +258,6 @@ class FakeEngine:
         upcoming=(),
         folders,
         recursive=True,
-        include_cached=False,
-        exclude_folders=(),
     ):
         self.starts.append(
             {
@@ -269,10 +265,6 @@ class FakeEngine:
                 "upcoming": tuple(Path(path) for path in upcoming),
                 "folders": tuple(Path(folder) for folder in folders),
                 "recursive": recursive,
-                "include_cached": include_cached,
-                "exclude_folders": tuple(
-                    Path(folder) for folder in exclude_folders
-                ),
             }
         )
 
@@ -282,14 +274,6 @@ class FakeEngine:
     def close(self):
         self.close_count += 1
         self.cancel_count += 1
-
-    def invalidate_cache_corpus(self):
-        self.invalidate_count += 1
-
-    def note_relocated_image(self, source, destination, vector):
-        self.relocations.append(
-            (Path(source), Path(destination), vector)
-        )
 
     def emit(self, snapshot):
         if self.on_update is not None:
@@ -351,17 +335,12 @@ class SuggestionControllerTests(unittest.TestCase):
         controller,
         query=None,
         folders=None,
-        *,
-        include_cached=False,
-        exclude_folders=(),
     ):
         controller.request_scan(
             self.query if query is None else query,
             upcoming=(self.root / "unsorted" / "q2.jpg",),
             folders=self.folders if folders is None else folders,
             recursive=True,
-            include_cached=include_cached,
-            exclude_folders=exclude_folders,
         )
 
     def wait_for_engine(self):
@@ -412,8 +391,9 @@ class SuggestionControllerTests(unittest.TestCase):
             start["upcoming"], (self.root / "unsorted" / "q2.jpg",)
         )
         self.assertTrue(start["recursive"])
-        self.assertFalse(start["include_cached"])
-        self.assertEqual(start["exclude_folders"], ())
+        self.assertEqual(
+            set(start), {"query", "upcoming", "folders", "recursive"}
+        )
 
         phases = [update.phase for update in self.updates]
         self.assertIn(PHASE_LOADING_MODEL, phases)
@@ -596,63 +576,14 @@ class SuggestionControllerTests(unittest.TestCase):
         )
         self.assertEqual(self.updates[-1].matches[0].folder, new_folder)
 
-    def test_request_forwards_include_cached_and_exclusions(self):
+    def test_snapshot_accepts_nested_folders_inside_the_requested_tree(self):
         controller = self.make_controller()
-        destination_root = self.root / "dest"
-        self.request(
-            controller,
-            include_cached=True,
-            exclude_folders=[destination_root],
-        )
+        self.request(controller)
         engine = self.wait_for_engine()
-
-        start = engine.starts[0]
-        self.assertTrue(start["include_cached"])
-        self.assertEqual(start["exclude_folders"], (destination_root,))
-
-    def test_include_cached_accepts_cache_leaves_and_rejects_exclusions(self):
-        controller = self.make_controller()
-        destination_root = self.root / "dest"
-        self.request(
-            controller,
-            include_cached=True,
-            exclude_folders=[destination_root],
-        )
-        engine = self.wait_for_engine()
-        cache_leaf = self.root / "elsewhere" / "Leaf"
         nested_destination = self.folders[0] / "nested"
+        nested_destination.mkdir()
 
         self.updates.clear()
-        engine.emit(
-            make_snapshot(
-                self.query,
-                matches=[make_match(cache_leaf, 0.9)],
-                embedded=1,
-                total=2,
-            )
-        )
-        self.assertEqual(self.updates[-1].matches[0].folder, cache_leaf)
-
-        accepted = len(self.updates)
-        rejected_folders = [
-            self.query.parent,  # the source folder itself
-            self.query.parent / "sub",  # inside the source subtree
-            self.root,  # ancestor of the source folder
-            destination_root,  # excluded destination root
-        ]
-        for folder in rejected_folders:
-            engine.emit(
-                make_snapshot(
-                    self.query,
-                    matches=[make_match(folder, 0.9)],
-                    embedded=1,
-                    total=2,
-                )
-            )
-            self.assertEqual(len(self.updates), accepted)
-            self.assertEqual(self.updates[-1].matches[0].folder, cache_leaf)
-
-        # Descendants of the destination root are explicitly allowed.
         engine.emit(
             make_snapshot(
                 self.query,
@@ -665,15 +596,25 @@ class SuggestionControllerTests(unittest.TestCase):
             self.updates[-1].matches[0].folder, nested_destination
         )
 
-    def test_include_cached_false_keeps_the_strict_folder_check(self):
+    def test_snapshot_rejects_folders_outside_the_requested_tree(self):
         controller = self.make_controller()
+        destination_root = self.root / "dest"
         self.request(controller)
         engine = self.wait_for_engine()
-        cache_leaf = self.root / "elsewhere" / "Leaf"
-        nested_destination = self.folders[0] / "nested"
+        external = self.root / "elsewhere" / "Leaf"
+        external.mkdir(parents=True)
 
         self.updates.clear()
-        for folder in (cache_leaf, nested_destination):
+        rejected = [
+            external,  # outside every requested folder (a cache leaf)
+            # An ancestor of the requested folders is not equal to or below
+            # one, so the allowed-root rule alone rejects it.
+            destination_root,
+            # This is also an ancestor of the source folder, so it exercises
+            # the source-ancestor check as well.
+            destination_root.parent,
+        ]
+        for folder in rejected:
             engine.emit(
                 make_snapshot(
                     self.query,
@@ -684,25 +625,84 @@ class SuggestionControllerTests(unittest.TestCase):
             )
             self.assertEqual(self.updates, [])
 
-    def test_invalidate_cache_corpus_delegates_to_the_engine(self):
+    def test_snapshot_rejects_source_tree_and_the_query_path(self):
         controller = self.make_controller()
         self.request(controller)
         engine = self.wait_for_engine()
+        self.updates.clear()
 
-        controller.invalidate_cache_corpus()
+        rejected = [
+            self.query.parent,  # the source folder itself
+            self.query.parent / "sub",  # inside the source subtree
+            self.root,  # ancestor of the source folder
+            self.query,  # the query image path itself
+        ]
+        for folder in rejected:
+            engine.emit(
+                make_snapshot(
+                    self.query,
+                    matches=[make_match(folder, 0.9)],
+                    embedded=1,
+                    total=2,
+                )
+            )
+            self.assertEqual(self.updates, [])
 
-        self.assertEqual(engine.invalidate_count, 1)
-        # No engine yet is a harmless no-op (for example before a first scan).
-        other = self.make_controller(installed=False)
-        other.invalidate_cache_corpus()
+        engine.emit(
+            make_snapshot(
+                self.query,
+                matches=[make_match(self.folders[1], 0.8)],
+                embedded=1,
+                total=2,
+            )
+        )
+        self.assertEqual(self.updates[-1].matches[0].folder, self.folders[1])
 
-    def test_relocate_cached_image_updates_cache_and_engine_memo(self):
+    def test_snapshot_rejects_source_tree_inside_the_requested_tree(self):
+        controller = self.make_controller()
+        destination = self.folders[0]
+        source = destination / "Unsorted"
+        source.mkdir()
+        query = source / "q1.jpg"
+        query.write_bytes(b"query")
+        self.request(controller, query=query, folders=[destination])
+        engine = self.wait_for_engine()
+        self.updates.clear()
+
+        rejected = [
+            destination,  # ancestor of the source inside the requested tree
+            source,  # the source folder itself
+            source / "sub",  # inside the source subtree
+        ]
+        for folder in rejected:
+            engine.emit(
+                make_snapshot(
+                    query,
+                    matches=[make_match(folder, 0.9)],
+                    embedded=1,
+                    total=2,
+                )
+            )
+            self.assertEqual(self.updates, [])
+
+        accepted = destination / "Other"
+        accepted.mkdir()
+        engine.emit(
+            make_snapshot(
+                query,
+                matches=[make_match(accepted, 0.8)],
+                embedded=1,
+                total=2,
+            )
+        )
+        self.assertEqual(self.updates[-1].matches[0].folder, accepted)
+
+    def test_relocate_cached_image_moves_the_cache_entry(self):
         cache = FakeCache()
-        vector = object()
-        cache.relocate_result = vector
+        cache.relocate_result = object()
         controller = self.make_controller(cache_factory=lambda: cache)
         self.request(controller)
-        engine = self.wait_for_engine()
+        self.wait_for_engine()
         source = self.root / "unsorted" / "q1.jpg"
         destination = self.folders[0] / "q1.jpg"
 
@@ -713,10 +713,6 @@ class SuggestionControllerTests(unittest.TestCase):
         self.assertEqual(
             cache.relocate_calls,
             [("clip-vit-b32", source, destination)],
-        )
-        self.assertEqual(len(engine.relocations), 1)
-        self.assertEqual(
-            engine.relocations[0], (source, destination, vector)
         )
 
     def test_relocate_cached_image_is_best_effort(self):
@@ -738,25 +734,9 @@ class SuggestionControllerTests(unittest.TestCase):
             )
         )
 
-        cache = FakeCache()
-        cache.relocate_result = object()
-        controller = self.make_controller(cache_factory=lambda: cache)
-        self.request(controller)
-        engine = self.wait_for_engine()
-
-        def broken_note(*_args):
-            raise RuntimeError("memo update failed")
-
-        engine.note_relocated_image = broken_note
-        self.assertTrue(
-            controller.relocate_cached_image(
-                self.root / "a.jpg", self.root / "b.jpg"
-            )
-        )
-
-    def test_include_cached_rejects_malformed_matches_without_raising(self):
+    def test_rejects_malformed_matches_without_raising(self):
         controller = self.make_controller()
-        self.request(controller, include_cached=True)
+        self.request(controller)
         engine = self.wait_for_engine()
         external = self.root / "elsewhere" / "Leaf"
         self.updates.clear()
@@ -809,54 +789,18 @@ class SuggestionControllerTests(unittest.TestCase):
         engine.emit(
             make_snapshot(
                 self.query,
-                matches=[make_match(external, 0.9)],
+                matches=[make_match(self.folders[0], 0.9)],
                 embedded=1,
                 total=2,
             )
         )
-        self.assertEqual(self.updates[-1].matches[0].folder, external)
+        self.assertEqual(self.updates[-1].matches[0].folder, self.folders[0])
 
-    def test_include_cached_false_works_with_an_old_signature_engine(self):
-        created = []
-
-        class OldEngine:
-            def __init__(self, embedder, cache, *, on_update=None):
-                self.on_update = on_update
-                self.starts = []
-                self.cancel_count = 0
-                created.append(self)
-
-            def start(
-                self,
-                query,
-                *,
-                upcoming=(),
-                folders,
-                recursive=True,
-            ):
-                self.starts.append(
-                    (Path(query), tuple(upcoming), tuple(folders), recursive)
-                )
-
-            def cancel(self):
-                self.cancel_count += 1
-
-            def close(self):
-                self.cancel_count += 1
-
-        controller = self.make_controller(engine_factory=OldEngine)
-        self.request(controller)
-
-        engine = wait_for(lambda: created[0] if created else None)
-        wait_for(lambda: bool(engine.starts))
-        self.assertEqual(self.updates[-1].phase, PHASE_SCANNING)
-        self.assertEqual(engine.starts[0][0], self.query)
-
-    def test_clear_cache_invalidates_the_memo_even_when_deleting_fails(self):
+    def test_clear_cache_restores_maintenance_when_deleting_fails(self):
         cache = FakeCache()
         controller = self.make_controller(cache_factory=lambda: cache)
         self.request(controller)
-        engine = self.wait_for_engine()
+        self.wait_for_engine()
 
         with mock.patch.object(
             cache, "clear", side_effect=OSError("unwritable cache")
@@ -864,22 +808,7 @@ class SuggestionControllerTests(unittest.TestCase):
             with self.assertRaises(OSError):
                 controller.clear_cache()
 
-        self.assertEqual(engine.invalidate_count, 1)
         self.assertFalse(controller.is_maintaining)
-
-    def test_failed_prune_invalidates_the_memo(self):
-        cache = FakeCache()
-        controller = self.make_controller(cache_factory=lambda: cache)
-        self.request(controller)
-        engine = self.wait_for_engine()
-
-        with mock.patch.object(
-            cache, "prune", side_effect=OSError("unreadable cache")
-        ):
-            with self.assertRaises(OSError):
-                controller.prune_cache()
-
-        self.assertEqual(engine.invalidate_count, 1)
 
     def test_cancel_scan_invalidates_in_flight_snapshots(self):
         controller = self.make_controller()
@@ -1209,20 +1138,6 @@ class SuggestionControllerTests(unittest.TestCase):
         self.assertEqual(controller.cache_root, cache.root)
         self.assertEqual(controller.model_root, store.root)
 
-    def test_prune_cache_invalidates_the_memo_only_when_entries_disappear(self):
-        cache = FakeCache()
-        controller = self.make_controller(cache_factory=lambda: cache)
-        self.request(controller)
-        engine = self.wait_for_engine()
-
-        cache.prune_result = 0
-        self.assertEqual(controller.prune_cache(), 0)
-        self.assertEqual(engine.invalidate_count, 0)
-
-        cache.prune_result = 2
-        self.assertEqual(controller.prune_cache(), 2)
-        self.assertEqual(engine.invalidate_count, 1)
-
     def test_clear_cache_cancels_the_scan_waits_and_does_not_restart_it(self):
         class WaitingEngine(FakeEngine):
             def __init__(self, embedder, cache, *, on_update=None):
@@ -1247,7 +1162,6 @@ class SuggestionControllerTests(unittest.TestCase):
 
         self.assertTrue(engine.waited)
         self.assertEqual(cache.clear_calls, ["clip-vit-b32"])
-        self.assertEqual(engine.invalidate_count, 1)
         self.assertEqual(len(engine.starts), 1)
         self.assertFalse(embedder.closed)
 

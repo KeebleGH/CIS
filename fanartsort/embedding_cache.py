@@ -22,8 +22,6 @@ import threading
 from dataclasses import dataclass
 from pathlib import Path
 
-from .core import is_image, natural_key
-
 try:  # numpy is optional so cache paths/stats work without the ML runtime
     import numpy as np
 except ImportError:  # pragma: no cover - depends on the environment
@@ -201,95 +199,6 @@ class EmbeddingCache:
             require_current=True,
             expected_dim=expected_dim,
         )
-
-    def cached_folders(
-        self,
-        model_id: str,
-        *,
-        cancel: threading.Event | None = None,
-    ) -> dict[Path, dict[Path, np.ndarray]]:
-        """Return current cache entries grouped by their immediate parent.
-
-        The result is ``folder -> {image_path: unit_vector}``.  Entries whose
-        source file disappeared, changed, has a corrupt sidecar/vector, is
-        not a visible image, or lives in a hidden leaf folder are silently
-        skipped.  Setting *cancel* aborts the walk with ``InterruptedError``.
-        """
-
-        _require_numpy()
-        model_id = self._validate_model_id(model_id)
-        if cancel is not None and cancel.is_set():
-            raise InterruptedError("cache corpus discovery cancelled")
-        directory = self.root / model_id
-        if not directory.is_dir():
-            return {}
-
-        grouped: dict[Path, dict[Path, np.ndarray]] = {}
-        try:
-            sidecars = sorted(directory.glob("*.json"))
-        except OSError:
-            return {}
-
-        for sidecar in sidecars:
-            if cancel is not None and cancel.is_set():
-                raise InterruptedError("cache corpus discovery cancelled")
-            metadata = self._read_metadata(sidecar)
-            if metadata is None:
-                continue
-            recorded = metadata.get("path")
-            if not isinstance(recorded, str):
-                continue
-            path = Path(recorded)
-            try:
-                vector_path, expected_sidecar, resolved = self._paths(
-                    model_id, path
-                )
-            except (OSError, RuntimeError, ValueError):
-                continue
-            if expected_sidecar != sidecar:
-                # The sidecar is not keyed by the path it claims to describe.
-                continue
-            if recorded != str(resolved):
-                # Only canonical, resolved paths are written by ``store``.
-                # Reject aliases and relative paths from a damaged cache.
-                continue
-            if not is_image(resolved):
-                continue
-            parent = resolved.parent
-            if parent.name.startswith("."):
-                # Hidden folders are never shown by the folder browser.
-                continue
-            if not parent.is_dir():
-                continue
-            try:
-                stat = resolved.stat()
-            except OSError:
-                continue
-            if metadata.get("size") != stat.st_size:
-                continue
-            if metadata.get("mtime_ns") != stat.st_mtime_ns:
-                continue
-            vector = self._read_vector(vector_path)
-            if vector is None:
-                continue
-            stored_dim = metadata.get("dim")
-            if stored_dim is not None and stored_dim != vector.size:
-                continue
-            grouped.setdefault(parent, {})[resolved] = vector
-
-        if cancel is not None and cancel.is_set():
-            raise InterruptedError("cache corpus discovery cancelled")
-
-        ordered: dict[Path, dict[Path, np.ndarray]] = {}
-        for folder in sorted(grouped, key=lambda path: str(path).casefold()):
-            entries = grouped[folder]
-            ordered[folder] = {
-                path: entries[path]
-                for path in sorted(
-                    entries, key=lambda item: natural_key(item.name)
-                )
-            }
-        return ordered
 
     def _store_locked(
         self, model_id: str, path: Path, vector: np.ndarray

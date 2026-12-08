@@ -1,3 +1,4 @@
+import json
 import os
 import tempfile
 import unittest
@@ -56,15 +57,11 @@ class SettingsTests(unittest.TestCase):
 
     def test_missing_file_returns_defaults(self):
         self.assertEqual(load_settings(self.path), Settings())
-        self.assertFalse(load_settings(self.path).whole_cache_suggestions)
 
     def test_round_trip_creates_parent_and_leaves_no_temporary_files(self):
-        save_settings(Settings(whole_cache_suggestions=True), self.path)
+        save_settings(Settings(), self.path)
 
-        self.assertEqual(
-            load_settings(self.path),
-            Settings(whole_cache_suggestions=True),
-        )
+        self.assertEqual(load_settings(self.path), Settings())
         self.assertTrue(self.path.is_file())
         self.assertEqual(
             [
@@ -108,18 +105,32 @@ class SettingsTests(unittest.TestCase):
             ):
                 self.assertEqual(load_settings(), Settings())
 
+    def test_save_writes_an_empty_json_object(self):
+        save_settings(Settings(), self.path)
+
+        self.assertEqual(
+            json.loads(self.path.read_text(encoding="utf-8")), {}
+        )
+
+    def test_unknown_keys_load_as_defaults(self):
+        self.path.parent.mkdir(parents=True)
+        self.path.write_text(
+            '{"whole_cache_suggestions": true, "future_option": 1}',
+            encoding="utf-8",
+        )
+
+        self.assertEqual(load_settings(self.path), Settings())
+
     def test_failed_atomic_replace_preserves_old_file_and_cleans_temp(self):
         self.path.parent.mkdir(parents=True)
-        save_settings(Settings(whole_cache_suggestions=False), self.path)
+        save_settings(Settings(), self.path)
 
         with mock.patch(
             "fanartsort.preferences.os.replace",
             side_effect=OSError("read-only file system"),
         ):
             with self.assertRaises(OSError):
-                save_settings(
-                    Settings(whole_cache_suggestions=True), self.path
-                )
+                save_settings(Settings(), self.path)
 
         self.assertEqual(load_settings(self.path), Settings())
         self.assertEqual(
@@ -130,14 +141,6 @@ class SettingsTests(unittest.TestCase):
             ],
             [],
         )
-
-    def test_non_bool_value_falls_back_to_defaults(self):
-        self.path.parent.mkdir(parents=True)
-        self.path.write_text(
-            '{"whole_cache_suggestions": 1}', encoding="utf-8"
-        )
-
-        self.assertEqual(load_settings(self.path), Settings())
 
     def test_unreadable_file_falls_back_to_defaults(self):
         with mock.patch.object(
@@ -151,11 +154,8 @@ class SettingsTests(unittest.TestCase):
             {"XDG_CONFIG_HOME": str(self.root)},
             clear=False,
         ):
-            save_settings(Settings(whole_cache_suggestions=True))
-            self.assertEqual(
-                load_settings(),
-                Settings(whole_cache_suggestions=True),
-            )
+            save_settings(Settings())
+            self.assertEqual(load_settings(), Settings())
             self.assertTrue(
                 (self.root / "fanart-sort" / "settings.json").is_file()
             )

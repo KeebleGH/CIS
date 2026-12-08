@@ -3,7 +3,9 @@
 Settings live in a single JSON file below ``$XDG_CONFIG_HOME`` (or
 ``~/.config``).  Loading is deliberately forgiving: a missing, unreadable,
 corrupt, or wrongly typed file falls back to defaults instead of breaking the
-app.  Saving creates the parent directory and replaces the file atomically.
+app.  Unknown keys - for example ones written by an older version - are
+ignored rather than treated as corruption.  Saving creates the parent
+directory and replaces the file atomically.
 """
 
 from __future__ import annotations
@@ -17,9 +19,12 @@ from pathlib import Path
 
 @dataclass(frozen=True, slots=True)
 class Settings:
-    """User-visible preferences that persist between runs."""
+    """User-visible preferences that persist between runs.
 
-    whole_cache_suggestions: bool = False
+    There are no user-visible preferences at the moment.  The class is kept
+    (and still round-trips through the settings file) so future options have
+    an obvious home and old files continue to load.
+    """
 
 
 def default_settings_path() -> Path:
@@ -65,10 +70,9 @@ def load_settings(path: Path | None = None) -> Settings:
         return Settings()
     if not isinstance(data, dict):
         return Settings()
-    value = data.get("whole_cache_suggestions")
-    if not isinstance(value, bool):
-        return Settings()
-    return Settings(whole_cache_suggestions=value)
+    # Every key is currently unknown; a well-formed object simply means the
+    # file is usable, so old settings load as defaults instead of failing.
+    return Settings()
 
 
 def save_settings(
@@ -78,9 +82,7 @@ def save_settings(
 
     target = _resolved_path(path)
     target.parent.mkdir(parents=True, exist_ok=True)
-    payload = {
-        "whole_cache_suggestions": bool(settings.whole_cache_suggestions)
-    }
+    payload: dict[str, object] = {}
     temporary = target.with_name(
         f".{target.name}.{os.getpid()}.{threading.get_ident()}.tmp"
     )
