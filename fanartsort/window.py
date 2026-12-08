@@ -57,7 +57,6 @@ _CSS = b"""
     background-color: #1b1b1d;
 }
 .bottom-bar {
-    border-top: 1px solid alpha(currentColor, 0.12);
     padding: 10px 14px;
 }
 .filename {
@@ -306,19 +305,8 @@ class MainWindow(Adw.ApplicationWindow):
         )
         self.rescan_button.connect("clicked", self._on_rescan_clicked)
 
-        overlay = Gtk.Overlay()
-        overlay.set_child(self.rescan_button)
-
-        self.scan_spinner = Gtk.Spinner()
-        self.scan_spinner.set_visible(False)
-        self.scan_spinner.set_can_target(False)
-        self.scan_spinner.set_size_request(24, 24)
-        self.scan_spinner.set_halign(Gtk.Align.CENTER)
-        self.scan_spinner.set_valign(Gtk.Align.CENTER)
-        overlay.add_overlay(self.scan_spinner)
-
         bar.append(self.clip_button)
-        bar.append(overlay)
+        bar.append(self.rescan_button)
         return bar
 
     @staticmethod
@@ -331,21 +319,7 @@ class MainWindow(Adw.ApplicationWindow):
             pass
 
     def _on_rescan_clicked(self, _button: Gtk.Button) -> None:
-        self._set_scanning_indicator(True)
         self.refresh_files()
-
-    def _set_scanning_indicator(self, active: bool) -> None:
-        """Show and spin the bottom-bar ring while CLIP is working."""
-
-        spinner = getattr(self, "scan_spinner", None)
-        if spinner is None:
-            return
-        if active:
-            spinner.set_visible(True)
-            spinner.start()
-        else:
-            spinner.stop()
-            spinner.set_visible(False)
 
     def _open_source_folder(self, folder: Path) -> None:
         """Open a folder picked in the source tree, keeping the current
@@ -1036,10 +1010,6 @@ class MainWindow(Adw.ApplicationWindow):
 
     def load_folder(self, folder: Path) -> None:
         self._cancel_suggestions()
-        # Any scan that was running belonged to the previous folder.  Stop
-        # its bottom-bar indicator here so the empty/error paths below cannot
-        # leave it spinning forever.
-        self._set_scanning_indicator(False)
         folder = folder.expanduser()
         try:
             folder = folder.resolve()
@@ -1061,7 +1031,6 @@ class MainWindow(Adw.ApplicationWindow):
             self.empty_page.set_title("Can't open that folder")
             self.empty_page.set_description(GLib.markup_escape_text(str(exc)))
             self.stack.set_visible_child_name("empty")
-            self._set_scanning_indicator(False)
             source_tree = getattr(self, "source_tree", None)
             if source_tree is not None:
                 source_tree.set_current_folder(None)
@@ -1113,17 +1082,14 @@ class MainWindow(Adw.ApplicationWindow):
         """
 
         if self.folder is None:
-            self._set_scanning_indicator(False)
             self._toast("Open a folder first.")
             return
         if getattr(self, "_clip_maintenance_running", False) or (
             self._clip_destructive_active()
         ):
-            self._set_scanning_indicator(False)
             self._toast("Wait for CLIP maintenance to finish.")
             return
 
-        self._set_scanning_indicator(True)
         old_index = self.index
         current = (
             self.images[old_index] if 0 <= old_index < len(self.images) else None
@@ -1131,7 +1097,6 @@ class MainWindow(Adw.ApplicationWindow):
         try:
             images = find_images(self.folder)
         except OSError as exc:
-            self._set_scanning_indicator(False)
             self._show_error("Couldn't rescan the folder", str(exc))
             return
 
@@ -1163,7 +1128,6 @@ class MainWindow(Adw.ApplicationWindow):
 
     def _show_no_images(self) -> None:
         self._cancel_suggestions()
-        self._set_scanning_indicator(False)
         self.sidebar.set_visible(False)
         self.empty_page.set_icon_name("folder-pictures-symbolic")
         self.empty_page.set_title("No images in this folder")
@@ -1211,7 +1175,6 @@ class MainWindow(Adw.ApplicationWindow):
 
     def _show_sorted(self) -> None:
         self._cancel_suggestions()
-        self._set_scanning_indicator(False)
         self.picture.set_paintable(None)
         self.sidebar.set_visible(False)
         count = self.sorted_count
@@ -1228,7 +1191,6 @@ class MainWindow(Adw.ApplicationWindow):
 
     def _show_no_images_left(self) -> None:
         self._cancel_suggestions()
-        self._set_scanning_indicator(False)
         self.picture.set_paintable(None)
         self.sidebar.set_visible(False)
         folder_name = self.folder.name if self.folder is not None else "this folder"
@@ -1683,9 +1645,6 @@ class MainWindow(Adw.ApplicationWindow):
         self.suggestion_status.set_tooltip_text(None)
 
         phase = update.phase
-        self._set_scanning_indicator(
-            phase in (PHASE_LOADING_MODEL, PHASE_SCANNING)
-        )
 
         if phase == PHASE_RUNTIME_MISSING:
             self._render_suggestion_rows(())
@@ -2035,8 +1994,6 @@ class MainWindow(Adw.ApplicationWindow):
         )
         if accepted is False:
             self._show_suggestion_notice("CLIP maintenance is running…")
-        else:
-            self._set_scanning_indicator(True)
         return False
 
     def _reset_suggestion_panel(self) -> None:
@@ -2062,7 +2019,6 @@ class MainWindow(Adw.ApplicationWindow):
         self.suggestion_spinner.set_visible(False)
         self.suggestion_progress.set_visible(False)
         self.suggestion_status.set_text(message)
-        self._set_scanning_indicator(False)
 
     def _restart_suggestions_if_viewing(self) -> None:
         if (

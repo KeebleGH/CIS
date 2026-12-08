@@ -1174,7 +1174,6 @@ class LoadFolderTests(unittest.TestCase):
         self.source.mkdir()
         self.image = self.source / "a.jpg"
         self.image.write_bytes(b"image")
-        self.scanning = True
         self.synced = []
         self.visible_child = "viewer"
 
@@ -1185,7 +1184,6 @@ class LoadFolderTests(unittest.TestCase):
         window.index = 0
         window.sorted_count = 0
         window._closed = False
-        window._set_scanning_indicator = self.set_scanning
         window._cancel_suggestions = lambda: None
         window._refresh_clip_dialog = lambda: None
         window._prepare_dest_root = lambda _folder: None
@@ -1210,22 +1208,18 @@ class LoadFolderTests(unittest.TestCase):
         )
         return window
 
-    def set_scanning(self, active):
-        self.scanning = active
-
     def set_visible_child(self, name):
         self.visible_child = name
 
-    def test_empty_folder_stops_the_scan_indicator(self):
+    def test_empty_folder_shows_the_empty_page(self):
         window = self.make_window()
 
         with mock.patch.object(window_module, "find_images", return_value=[]):
             MainWindow.load_folder(window, self.source)
 
-        self.assertFalse(self.scanning)
         self.assertEqual(self.visible_child, "empty")
 
-    def test_unreadable_folder_stops_the_scan_indicator(self):
+    def test_unreadable_folder_shows_the_empty_page(self):
         window = self.make_window()
 
         with mock.patch.object(
@@ -1233,7 +1227,6 @@ class LoadFolderTests(unittest.TestCase):
         ):
             MainWindow.load_folder(window, self.source)
 
-        self.assertFalse(self.scanning)
         self.assertEqual(self.visible_child, "empty")
         self.assertEqual(self.synced, [None])
 
@@ -1556,16 +1549,13 @@ class ClipDialogTests(unittest.TestCase):
         self.assertNotIn("undo_button", source)
         self.assertNotIn("clip_button", source)
 
-    def test_bottom_bar_has_gear_rescan_and_spinner(self):
+    def test_bottom_bar_has_gear_and_rescan_buttons(self):
         source = inspect.getsource(MainWindow._build_bottom_bar)
 
         self.assertIn('icon_name="emblem-system-symbolic"', source)
         self.assertIn('"CLIP settings"', source)
         self.assertIn('icon_name="system-search-symbolic"', source)
         self.assertIn('"Rescan files (Ctrl+R)"', source)
-        self.assertIn("Gtk.Overlay()", source)
-        self.assertIn("Gtk.Spinner()", source)
-        self.assertIn("set_can_target(False)", source)
         self.assertIn("_on_clip_clicked", source)
         self.assertIn("_on_rescan_clicked", source)
         self.assertIn(
@@ -1585,62 +1575,13 @@ class ClipDialogTests(unittest.TestCase):
         self.assertIn('"edit-undo-symbolic"', source)
         self.assertIn('"Undo"', source)
 
-    def test_scanning_indicator_starts_and_stops_the_rescan_spinner(self):
-        class FakeSpinner:
-            def __init__(self):
-                self.started = 0
-                self.stopped = 0
-                self.visible = None
-
-            def start(self):
-                self.started += 1
-
-            def stop(self):
-                self.stopped += 1
-
-            def set_visible(self, value):
-                self.visible = value
-
-        window = MainWindow.__new__(MainWindow)
-        window.scan_spinner = FakeSpinner()
-
-        MainWindow._set_scanning_indicator(window, True)
-        self.assertEqual(window.scan_spinner.started, 1)
-        self.assertTrue(window.scan_spinner.visible)
-
-        MainWindow._set_scanning_indicator(window, False)
-        self.assertEqual(window.scan_spinner.stopped, 1)
-        self.assertFalse(window.scan_spinner.visible)
-
-        # Tests that build a window with __new__ may have no spinner at all.
-        bare = MainWindow.__new__(MainWindow)
-        MainWindow._set_scanning_indicator(bare, True)
-        MainWindow._set_scanning_indicator(bare, False)
-
-    def test_rescan_button_starts_the_indicator_before_refreshing(self):
-        class FakeSpinner:
-            def __init__(self):
-                self.started = 0
-                self.visible = None
-
-            def start(self):
-                self.started += 1
-
-            def stop(self):
-                pass
-
-            def set_visible(self, value):
-                self.visible = value
-
+    def test_rescan_button_refreshes_files(self):
         calls = []
         window = MainWindow.__new__(MainWindow)
-        window.scan_spinner = FakeSpinner()
         window.refresh_files = lambda: calls.append("refresh")
 
         MainWindow._on_rescan_clicked(window, None)
 
-        self.assertEqual(window.scan_spinner.started, 1)
-        self.assertTrue(window.scan_spinner.visible)
         self.assertEqual(calls, ["refresh"])
 
     def test_dialog_uses_cached_stats_and_enables_bytes_only_cache(self):

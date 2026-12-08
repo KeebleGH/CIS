@@ -33,8 +33,6 @@ _LISTING_ATTRIBUTES = (
 _REVEAL_RETRY_MS = 50
 _REVEAL_MAX_ATTEMPTS = 60
 
-_DEFAULT_CAPTION = "Folders open directly; Ctrl+R rescans."
-
 
 class SourceTreePanel(Gtk.Box):
     """Sidebar widget listing folders below Home."""
@@ -56,6 +54,9 @@ class SourceTreePanel(Gtk.Box):
         self._reveal_rows: list[Gtk.TreeListRow] = []
 
         self.set_size_request(220, -1)
+        self.set_margin_start(8)
+        self.set_margin_end(8)
+        self.set_margin_top(4)
 
         title = Gtk.Label(label="Source folders", xalign=0.0)
         title.add_css_class("sidebar-title")
@@ -123,12 +124,6 @@ class SourceTreePanel(Gtk.Box):
         scrolled.set_vexpand(True)
         scrolled.set_child(self.tree_view)
         self.append(scrolled)
-
-        self.caption_label = Gtk.Label(xalign=0.0, wrap=True)
-        self.caption_label.add_css_class("caption")
-        self.caption_label.add_css_class("dim-label")
-        self.caption_label.set_text(_DEFAULT_CAPTION)
-        self.append(self.caption_label)
 
     # -- Model construction ----------------------------------------------
 
@@ -317,26 +312,19 @@ class SourceTreePanel(Gtk.Box):
         self._reveal_rows = []
 
         if folder is None:
-            self._set_caption(_DEFAULT_CAPTION)
             return
 
         target = resolve_path(Path(folder))
         try:
             relative = target.relative_to(self._home)
         except ValueError:
-            self._set_caption(f"{target} is outside Home ({self._home}).")
             return
 
         if not relative.parts:
-            self._set_caption(_DEFAULT_CAPTION)
             return
 
-        self._set_caption(_DEFAULT_CAPTION)
         self._reveal_parts = relative.parts
         GLib.timeout_add(0, self._reveal_step, token, 0, 0)
-
-    def _set_caption(self, text: str) -> None:
-        self.caption_label.set_text(text)
 
     def _reveal_step(
         self, token: int, depth: int, attempts: int
