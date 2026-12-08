@@ -28,7 +28,7 @@ from typing import Callable, Mapping, Sequence
 
 import numpy as np
 
-from .core import find_images, find_images_recursive, resolve_path
+from .core import find_images, find_images_recursive, is_within, resolve_path
 from .embedding_cache import EmbeddingCache
 from .similarity import ScanCoverage, ScanSnapshot, rank_folders
 
@@ -130,6 +130,9 @@ class _ScanJob:
         upcoming: Sequence[Path],
         folders: Sequence[Path],
         recursive: bool,
+        *,
+        blocked_folders: Sequence[Path] = (),
+        included_folders: Sequence[Path] = (),
     ) -> None:
         self.engine = engine
         self.query = Path(query)
@@ -137,6 +140,12 @@ class _ScanJob:
         self.folders = [Path(folder) for folder in folders]
         self.recursive = recursive
         self.source_folder = resolve_path(self.query.parent)
+        self.blocked_folders = [
+            resolve_path(Path(folder)) for folder in blocked_folders
+        ]
+        self.included_folders = [
+            resolve_path(Path(folder)) for folder in included_folders
+        ]
 
         self.cancel_event = threading.Event()
         self.thread = threading.Thread(
@@ -161,13 +170,17 @@ class _ScanJob:
         if folder.name.startswith("."):
             return True
         # The whole source subtree, including the folder being sorted.
-        if (
-            folder == self.source_folder
-            or self.source_folder in folder.parents
-        ):
+        if is_within(folder, self.source_folder):
             return True
         # Parent folders of the source folder.
         if folder in self.source_folder.parents:
+            return True
+        # User exclusions, unless an inclusion override re-enables the path.
+        if any(
+            is_within(folder, root) for root in self.blocked_folders
+        ) and not any(
+            is_within(folder, root) for root in self.included_folders
+        ):
             return True
         return False
 
@@ -345,8 +358,7 @@ class _ScanJob:
         if resolved is None:
             return False
         return any(
-            resolved == root or root in resolved.parents
-            for root in requested_roots
+            is_within(resolved, root) for root in requested_roots
         )
 
     def _scan_leaf_folders(self) -> None:
@@ -506,10 +518,20 @@ class ScanEngine:
         upcoming: Sequence[Path] = (),
         folders: Sequence[Path],
         recursive: bool = True,
+        blocked_folders: Sequence[Path] = (),
+        included_folders: Sequence[Path] = (),
     ) -> None:
         """Start a new scan, cancelling any scan still in progress."""
 
-        job = _ScanJob(self, query, upcoming, folders, recursive)
+        job = _ScanJob(
+            self,
+            query,
+            upcoming,
+            folders,
+            recursive,
+            blocked_folders=blocked_folders,
+            included_folders=included_folders,
+        )
         with self._lock:
             previous = self._current
             self._current = job

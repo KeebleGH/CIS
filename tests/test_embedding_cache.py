@@ -1,6 +1,7 @@
 import json
 import os
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -312,6 +313,101 @@ class EmbeddingCacheTests(unittest.TestCase):
         self.assertEqual(self.cache.prune("clip-vit-b32"), 0)
         self.assertTrue((model_dir / "bad.json").is_dir())
         self.assertTrue((model_dir / "bad.npy").is_dir())
+
+    def test_remove_under_deletes_only_entries_inside_the_folders(self):
+        excluded = Path(self.temp.name) / "photos"
+        excluded.mkdir()
+        blocked = excluded / "trip.jpg"
+        blocked.write_bytes(b"blocked")
+        kept = Path(self.temp.name) / "art" / "drawing.jpg"
+        kept.parent.mkdir()
+        kept.write_bytes(b"kept")
+        self.cache.store("clip-vit-b32", blocked, np.array([1.0, 0.0]))
+        self.cache.store("clip-vit-b32", kept, np.array([0.0, 1.0]))
+        blocked_vector = self.cache.path_for("clip-vit-b32", blocked)
+
+        self.assertEqual(
+            self.cache.remove_under("clip-vit-b32", [excluded]), 1
+        )
+
+        self.assertFalse(blocked_vector.exists())
+        self.assertFalse(blocked_vector.with_suffix(".json").exists())
+        self.assertIsNone(self.cache.load("clip-vit-b32", blocked))
+        self.assertIsNotNone(self.cache.load("clip-vit-b32", kept))
+
+    def test_remove_under_keeps_included_override_subtrees(self):
+        excluded = Path(self.temp.name) / "photos"
+        included = excluded / "good"
+        included.mkdir(parents=True)
+        kept = included / "favourite.jpg"
+        kept.write_bytes(b"kept")
+        blocked = excluded / "other.jpg"
+        blocked.write_bytes(b"blocked")
+        self.cache.store("clip-vit-b32", kept, np.array([1.0, 0.0]))
+        self.cache.store("clip-vit-b32", blocked, np.array([0.0, 1.0]))
+
+        removed = self.cache.remove_under(
+            "clip-vit-b32",
+            [excluded],
+            included_folders=[included],
+        )
+
+        self.assertEqual(removed, 1)
+        self.assertIsNotNone(self.cache.load("clip-vit-b32", kept))
+        self.assertIsNone(self.cache.load("clip-vit-b32", blocked))
+
+    def test_remove_under_tolerates_broken_sidecars(self):
+        excluded = Path(self.temp.name) / "photos"
+        excluded.mkdir()
+        blocked = excluded / "trip.jpg"
+        blocked.write_bytes(b"blocked")
+        self.cache.store("clip-vit-b32", blocked, np.array([1.0, 0.0]))
+        model_dir = self.root / "clip-vit-b32"
+        broken = model_dir / "broken.json"
+        broken.write_text("{not json", encoding="utf-8")
+        directory = model_dir / "directory.json"
+        directory.mkdir()
+
+        self.assertEqual(
+            self.cache.remove_under("clip-vit-b32", [excluded]), 1
+        )
+
+        self.assertFalse(self.cache.path_for("clip-vit-b32", blocked).exists())
+        self.assertTrue(broken.exists())
+        self.assertTrue(directory.is_dir())
+
+    def test_remove_under_returns_zero_without_matches_or_a_cache(self):
+        missing = Path(self.temp.name) / "missing"
+        excluded = Path(self.temp.name) / "photos"
+        excluded.mkdir()
+        blocked = excluded / "trip.jpg"
+        blocked.write_bytes(b"blocked")
+        self.cache.store("clip-vit-b32", blocked, np.array([1.0, 0.0]))
+
+        self.assertEqual(
+            self.cache.remove_under("clip-vit-b32", [missing]), 0
+        )
+        self.assertEqual(self.cache.remove_under("clip-vit-b32", []), 0)
+        self.assertEqual(
+            self.cache.remove_under("other-model", [excluded]), 0
+        )
+
+    def test_remove_under_honours_cancel(self):
+        excluded = Path(self.temp.name) / "photos"
+        excluded.mkdir()
+        blocked = excluded / "trip.jpg"
+        blocked.write_bytes(b"blocked")
+        self.cache.store("clip-vit-b32", blocked, np.array([1.0, 0.0]))
+        cancel = threading.Event()
+        cancel.set()
+
+        self.assertEqual(
+            self.cache.remove_under(
+                "clip-vit-b32", [excluded], cancel=cancel
+            ),
+            0,
+        )
+        self.assertIsNotNone(self.cache.load("clip-vit-b32", blocked))
 
     def test_clear_removes_one_model(self):
         self.cache.store("clip-vit-b32", self.image, np.array([1.0, 0.0]))

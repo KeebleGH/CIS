@@ -312,6 +312,72 @@ class ScanEngineTests(unittest.TestCase):
             job._is_excluded(self.root / "unrelated" / "leaf")
         )
 
+    def test_is_excluded_covers_blocked_folders_and_inclusion_overrides(self):
+        query = self.make_image("source/q1.jpg")
+        engine = self.no_prune_engine(FakeEmbedder())
+        blocked = self.root / "dest" / "Blocked"
+        included = blocked / "Allowed"
+        job = _ScanJob(
+            engine,
+            query,
+            (),
+            (),
+            True,
+            blocked_folders=[blocked],
+            included_folders=[included],
+        )
+
+        self.assertTrue(job._is_excluded(blocked))
+        self.assertTrue(job._is_excluded(blocked / "Other"))
+        self.assertFalse(job._is_excluded(included))
+        self.assertFalse(job._is_excluded(included / "nested"))
+
+    def test_scan_skips_blocked_folder_subtrees(self):
+        query = self.make_image("source/q1.jpg")
+        good = self.make_image("dest/A/a1.jpg")
+        self.make_image("dest/Blocked/x1.jpg")
+        self.make_image("dest/Blocked/deep/x2.jpg")
+        engine = self.no_prune_engine(FakeEmbedder())
+
+        engine.start(
+            query,
+            folders=[self.root / "dest"],
+            blocked_folders=[self.root / "dest" / "Blocked"],
+        )
+        final = engine.wait()
+
+        self.assertTrue(final.coverage.complete)
+        self.assertEqual(
+            {match.folder for match in final.matches},
+            {good.parent.resolve()},
+        )
+        self.assertEqual(final.coverage.total, 1)
+        self.assertEqual(final.coverage.embedded, 1)
+
+    def test_inclusion_override_scans_only_the_override_subtree(self):
+        query = self.make_image("source/q1.jpg")
+        blocked = self.root / "dest" / "Blocked"
+        good = self.make_image("dest/Blocked/Allowed/good.jpg")
+        self.make_image("dest/Blocked/Other/other.jpg")
+        self.make_image("dest/Blocked/direct.jpg")
+        engine = self.no_prune_engine(FakeEmbedder())
+
+        engine.start(
+            query,
+            folders=[self.root / "dest"],
+            blocked_folders=[blocked],
+            included_folders=[blocked / "Allowed"],
+        )
+        final = engine.wait()
+
+        self.assertTrue(final.coverage.complete)
+        self.assertEqual(
+            {match.folder for match in final.matches},
+            {good.parent.resolve()},
+        )
+        self.assertEqual(final.coverage.total, 1)
+        self.assertEqual(final.coverage.embedded, 1)
+
     def test_symlinked_image_outside_the_destination_tree_is_ignored(self):
         # group_leaf_images resolves image paths.  Without the requested-tree
         # filter a link's real parent outside the destination would become a

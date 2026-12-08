@@ -215,6 +215,8 @@ class FakeCache:
         self.prune_calls = []
         self.clear_calls = []
         self.prune_result = 3
+        self.remove_under_calls = []
+        self.remove_under_result = 1
         self.relocate_calls = []
         self.relocate_result = None
         self.relocate_error = None
@@ -229,6 +231,26 @@ class FakeCache:
 
     def clear(self, model_id=None):
         self.clear_calls.append(model_id)
+
+    def remove_under(
+        self,
+        model_id,
+        folders,
+        *,
+        included_folders=(),
+        cancel=None,
+    ):
+        self.remove_under_calls.append(
+            {
+                "model_id": model_id,
+                "folders": tuple(Path(folder) for folder in folders),
+                "included_folders": tuple(
+                    Path(folder) for folder in included_folders
+                ),
+                "cancel": cancel,
+            }
+        )
+        return self.remove_under_result
 
     def relocate(self, model_id, old_path, new_path):
         self.relocate_calls.append(
@@ -258,15 +280,24 @@ class FakeEngine:
         upcoming=(),
         folders,
         recursive=True,
+        blocked_folders=(),
+        included_folders=(),
     ):
-        self.starts.append(
-            {
-                "query": Path(query),
-                "upcoming": tuple(Path(path) for path in upcoming),
-                "folders": tuple(Path(folder) for folder in folders),
-                "recursive": recursive,
-            }
-        )
+        start = {
+            "query": Path(query),
+            "upcoming": tuple(Path(path) for path in upcoming),
+            "folders": tuple(Path(folder) for folder in folders),
+            "recursive": recursive,
+        }
+        if blocked_folders:
+            start["blocked_folders"] = tuple(
+                Path(folder) for folder in blocked_folders
+            )
+        if included_folders:
+            start["included_folders"] = tuple(
+                Path(folder) for folder in included_folders
+            )
+        self.starts.append(start)
 
     def cancel(self):
         self.cancel_count += 1
@@ -406,6 +437,57 @@ class SuggestionControllerTests(unittest.TestCase):
         ]
         self.assertTrue(download_updates)
         self.assertIsNotNone(download_updates[-1].download_fraction)
+
+    def test_request_scan_forwards_folder_filters(self):
+        controller = self.make_controller()
+        excluded = self.folders[0] / "Private"
+        included = excluded / "Allowed"
+
+        controller.request_scan(
+            self.query,
+            folders=self.folders,
+            blocked_folders=[excluded],
+            included_folders=[included],
+        )
+        engine = self.wait_for_engine()
+
+        start = engine.starts[0]
+        self.assertEqual(start["blocked_folders"], (excluded,))
+        self.assertEqual(start["included_folders"], (included,))
+
+    def test_snapshot_rejects_folders_inside_blocked_roots(self):
+        controller = self.make_controller()
+        excluded = self.folders[0] / "Private"
+        included = excluded / "Allowed"
+        included.mkdir(parents=True)
+        controller.request_scan(
+            self.query,
+            folders=self.folders,
+            blocked_folders=[excluded],
+            included_folders=[included],
+        )
+        engine = self.wait_for_engine()
+        self.updates.clear()
+
+        engine.emit(
+            make_snapshot(
+                self.query,
+                matches=[make_match(excluded / "Other", 0.9)],
+                embedded=1,
+                total=2,
+            )
+        )
+        self.assertEqual(self.updates, [])
+
+        engine.emit(
+            make_snapshot(
+                self.query,
+                matches=[make_match(included, 0.8)],
+                embedded=1,
+                total=2,
+            )
+        )
+        self.assertEqual(self.updates[-1].matches[0].folder, included)
 
     def test_snapshot_maps_top_five_and_keeps_raw_scores(self):
         controller = self.make_controller()
@@ -1137,6 +1219,45 @@ class SuggestionControllerTests(unittest.TestCase):
         self.assertEqual(cache.prune_calls, ["clip-vit-b32"])
         self.assertEqual(controller.cache_root, cache.root)
         self.assertEqual(controller.model_root, store.root)
+
+    def test_remove_blocked_folders_deletes_through_the_shared_cache(self):
+        cache = FakeCache()
+        controller = self.make_controller(cache_factory=lambda: cache)
+        excluded = self.root / "dest" / "Private"
+        included = excluded / "Allowed"
+
+        self.assertEqual(
+            controller.remove_blocked_folders(
+                [excluded], included_folders=[included]
+            ),
+            1,
+        )
+
+        self.assertEqual(
+            cache.remove_under_calls,
+            [
+                {
+                    "model_id": "clip-vit-b32",
+                    "folders": (excluded,),
+                    "included_folders": (included,),
+                    "cancel": None,
+                }
+            ],
+        )
+        self.assertEqual(controller.remove_blocked_folders([]), 0)
+        self.assertEqual(len(cache.remove_under_calls), 1)
+
+    def test_remove_blocked_folders_tolerates_a_cache_without_the_api(self):
+        controller = self.make_controller(
+            cache_factory=lambda: SimpleNamespace()
+        )
+
+        self.assertEqual(
+            controller.remove_blocked_folders(
+                [self.root / "dest" / "Private"]
+            ),
+            0,
+        )
 
     def test_clear_cache_cancels_the_scan_waits_and_does_not_restart_it(self):
         class WaitingEngine(FakeEngine):

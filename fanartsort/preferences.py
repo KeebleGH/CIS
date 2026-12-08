@@ -21,10 +21,14 @@ from pathlib import Path
 class Settings:
     """User-visible preferences that persist between runs.
 
-    There are no user-visible preferences at the moment.  The class is kept
-    (and still round-trips through the settings file) so future options have
-    an obvious home and old files continue to load.
+    Folder filters are stored as absolute path strings.  Excluded folders are
+    never scanned by CLIP; included folders re-enable a subfolder that would
+    otherwise be covered by an exclusion.  Order is preserved and duplicates
+    are ignored.
     """
+
+    clip_include_folders: tuple[str, ...] = ()
+    clip_exclude_folders: tuple[str, ...] = ()
 
 
 def default_settings_path() -> Path:
@@ -53,6 +57,23 @@ def _resolved_path(path: Path | None) -> Path:
     )
 
 
+def _folder_list(value: object) -> tuple[str, ...]:
+    """Return a deduplicated tuple from a JSON folder list, or default to ()."""
+
+    if not isinstance(value, list) or not all(
+        isinstance(item, str) for item in value
+    ):
+        return ()
+    folders: list[str] = []
+    seen: set[str] = set()
+    for item in value:
+        if not item or item in seen:
+            continue
+        seen.add(item)
+        folders.append(item)
+    return tuple(folders)
+
+
 def load_settings(path: Path | None = None) -> Settings:
     """Load settings, returning defaults for anything unusable."""
 
@@ -70,9 +91,17 @@ def load_settings(path: Path | None = None) -> Settings:
         return Settings()
     if not isinstance(data, dict):
         return Settings()
-    # Every key is currently unknown; a well-formed object simply means the
-    # file is usable, so old settings load as defaults instead of failing.
-    return Settings()
+    # Unknown keys - for example ones written by an older version - are
+    # ignored.  Each known key falls back to its own default when malformed,
+    # so one bad list cannot discard an otherwise usable file.
+    return Settings(
+        clip_include_folders=_folder_list(
+            data.get("clip_include_folders")
+        ),
+        clip_exclude_folders=_folder_list(
+            data.get("clip_exclude_folders")
+        ),
+    )
 
 
 def save_settings(
@@ -82,7 +111,10 @@ def save_settings(
 
     target = _resolved_path(path)
     target.parent.mkdir(parents=True, exist_ok=True)
-    payload: dict[str, object] = {}
+    payload: dict[str, object] = {
+        "clip_include_folders": list(settings.clip_include_folders),
+        "clip_exclude_folders": list(settings.clip_exclude_folders),
+    }
     temporary = target.with_name(
         f".{target.name}.{os.getpid()}.{threading.get_ident()}.tmp"
     )

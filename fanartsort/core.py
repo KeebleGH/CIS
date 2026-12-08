@@ -69,6 +69,19 @@ def resolve_path(path: Path) -> Path:
         return Path(path)
 
 
+def is_within(path: Path, root: Path) -> bool:
+    """True when *path* is *root* or one of its descendants.
+
+    Both paths are resolved with :func:`resolve_path` first, so symlinks and
+    ``..`` components compare consistently while an unusable path still falls
+    back to the unresolved value instead of raising.
+    """
+
+    path = resolve_path(Path(path))
+    root = resolve_path(Path(root))
+    return path == root or root in path.parents
+
+
 def resolve_path_input(text: str, base: Path) -> Path:
     """Resolve a user-typed folder path against *base*.
 

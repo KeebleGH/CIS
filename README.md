@@ -107,6 +107,13 @@ suggested, even when their images are already in the embedding cache. Nested
 suggestions show a dim parent path, and clicking one moves the image into that
 exact folder.
 
+The **Folder filters** section of the CLIP dialog lets you keep some folders out
+of CLIP entirely. An excluded folder is never scanned or cached; an included
+folder overrides that for itself and its subtree, so excluding `/photos` while
+including `/photos/good` scans only the good subfolder. Adding an exclusion
+deletes its cached embeddings and rescans automatically, and both lists persist
+between runs.
+
 To enable it:
 
 1. Click the gear icon at the bottom-left to open **CLIP settings**.

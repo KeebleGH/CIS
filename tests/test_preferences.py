@@ -105,12 +105,85 @@ class SettingsTests(unittest.TestCase):
             ):
                 self.assertEqual(load_settings(), Settings())
 
-    def test_save_writes_an_empty_json_object(self):
+    def test_save_writes_both_folder_lists(self):
         save_settings(Settings(), self.path)
 
         self.assertEqual(
-            json.loads(self.path.read_text(encoding="utf-8")), {}
+            json.loads(self.path.read_text(encoding="utf-8")),
+            {
+                "clip_exclude_folders": [],
+                "clip_include_folders": [],
+            },
         )
+
+    def test_folder_lists_round_trip_and_keep_order(self):
+        settings = Settings(
+            clip_include_folders=("/photos/good", "/art/favourites"),
+            clip_exclude_folders=("/photos", "/tmp/private"),
+        )
+
+        save_settings(settings, self.path)
+
+        self.assertEqual(load_settings(self.path), settings)
+
+    def test_folder_lists_dedupe_while_loading(self):
+        self.path.parent.mkdir(parents=True)
+        self.path.write_text(
+            json.dumps(
+                {
+                    "clip_include_folders": ["/b", "/a", "/b"],
+                    "clip_exclude_folders": ["/x", "/x"],
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        self.assertEqual(
+            load_settings(self.path),
+            Settings(
+                clip_include_folders=("/b", "/a"),
+                clip_exclude_folders=("/x",),
+            ),
+        )
+
+    def test_wrong_folder_list_types_fall_back_per_field(self):
+        self.path.parent.mkdir(parents=True)
+        self.path.write_text(
+            json.dumps(
+                {
+                    "clip_include_folders": "not a list",
+                    "clip_exclude_folders": ["/valid", 3],
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        self.assertEqual(load_settings(self.path), Settings())
+
+    def test_a_bad_list_keeps_the_other_valid_list(self):
+        self.path.parent.mkdir(parents=True)
+        self.path.write_text(
+            json.dumps(
+                {
+                    "clip_include_folders": ["/good"],
+                    "clip_exclude_folders": 42,
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        self.assertEqual(
+            load_settings(self.path),
+            Settings(clip_include_folders=("/good",)),
+        )
+
+    def test_legacy_file_without_folder_keys_loads_defaults(self):
+        self.path.parent.mkdir(parents=True)
+        self.path.write_text(
+            '{"whole_cache_suggestions": true}', encoding="utf-8"
+        )
+
+        self.assertEqual(load_settings(self.path), Settings())
 
     def test_unknown_keys_load_as_defaults(self):
         self.path.parent.mkdir(parents=True)

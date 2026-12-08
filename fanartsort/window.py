@@ -19,6 +19,7 @@ from .core import (
     create_folder,
     find_folders,
     find_images,
+    is_within,
     matches_query,
     move_image,
     resolve_path,
@@ -26,7 +27,7 @@ from .core import (
     validate_folder_name,
 )
 from .model_catalog import human_size
-from .preferences import Settings, load_settings
+from .preferences import Settings, load_settings, save_settings
 from .source_tree import SourceTreePanel
 from .suggestions import (
     PHASE_ERROR,
@@ -124,9 +125,8 @@ class MainWindow(Adw.ApplicationWindow):
         self._cache_stats_error = None
         self._cache_stats_request_id = 0
 
-        # Load preferences before building the UI.  There are no user-visible
-        # options yet, but this keeps future saved settings available from the
-        # first frame (and old files are read tolerantly).
+        # Load preferences before building the UI so the folder filters are
+        # available from the first frame (and old files are read tolerantly).
         self._load_preferences()
 
         self._build_ui()
@@ -153,9 +153,15 @@ class MainWindow(Adw.ApplicationWindow):
         except Exception as exc:  # noqa: BLE001 - preferences are optional
             ml_env.log(f"cannot load settings: {exc}")
             settings = Settings()
-        # Kept as scaffolding for future user-visible options; nothing writes
-        # settings back until such an option exists.
         self._settings = settings
+
+    def _save_preferences(self) -> None:
+        """Persist settings, logging failures instead of raising."""
+
+        try:
+            save_settings(self._settings)
+        except Exception as exc:  # noqa: BLE001 - preferences are optional
+            ml_env.log(f"cannot save settings: {exc}")
 
     # -- UI ---------------------------------------------------------------
 
@@ -340,6 +346,15 @@ class MainWindow(Adw.ApplicationWindow):
         suggestions.add(self._clip_clear_row)
         page.add(suggestions)
 
+        filters = Adw.PreferencesGroup(title="Folder filters")
+        filters.set_description(
+            "CLIP skips excluded folders. Included folders re-enable a "
+            "subfolder that sits inside an excluded folder."
+        )
+        self._clip_folder_filters_group = filters
+        page.add(filters)
+        self._rebuild_clip_folder_filters()
+
         model = Adw.PreferencesGroup(title="Model settings")
         self._clip_model_status_row = Adw.ActionRow(
             title="CLIP model", subtitle="…"
@@ -448,6 +463,279 @@ class MainWindow(Adw.ApplicationWindow):
             icon.add_css_class("error")
         row.add_suffix(icon)
         return row
+
+    # -- CLIP folder filters ----------------------------------------------
+
+    @staticmethod
+    def _resolved_folder_list(values) -> list[Path]:
+        """Resolve stored folder strings, skipping unusable entries."""
+
+        folders: list[Path] = []
+        for value in values or ():
+            try:
+                folders.append(resolve_path(Path(value)))
+            except (OSError, RuntimeError, TypeError, ValueError):
+                continue
+        return folders
+
+    def _clip_folder_filters(self) -> tuple[tuple[Path, ...], tuple[Path, ...]]:
+        """Return the resolved excluded and included CLIP folders."""
+
+        settings = getattr(self, "_settings", None) or Settings()
+        excluded = tuple(
+            self._resolved_folder_list(settings.clip_exclude_folders)
+        )
+        included = tuple(
+            self._resolved_folder_list(settings.clip_include_folders)
+        )
+        return excluded, included
+
+    @staticmethod
+    def _clip_folder_blocked(
+        folder: Path,
+        excluded: tuple[Path, ...],
+        included: tuple[Path, ...],
+    ) -> bool:
+        """True when *folder* is excluded without an inclusion override."""
+
+        try:
+            folder = resolve_path(Path(folder))
+        except (OSError, RuntimeError, TypeError, ValueError):
+            return False
+        if not any(is_within(folder, root) for root in excluded):
+            return False
+        return not any(is_within(folder, root) for root in included)
+
+    @classmethod
+    def _clip_destination_scannable(
+        cls,
+        folder: Path,
+        excluded: tuple[Path, ...],
+        included: tuple[Path, ...],
+    ) -> bool:
+        """True when a destination still has an allowed subtree to scan.
+
+        A destination is dropped only when it is blocked and no included
+        folder below it re-enables part of its tree.
+        """
+
+        if not cls._clip_folder_blocked(folder, excluded, included):
+            return True
+        try:
+            resolved = resolve_path(Path(folder))
+        except (OSError, RuntimeError, TypeError, ValueError):
+            return False
+        return any(is_within(root, resolved) for root in included)
+
+    def _clip_scan_destinations(
+        self,
+    ) -> tuple[tuple[Path, ...], tuple[Path, ...], tuple[Path, ...]]:
+        """Return the scannable destinations and the filter roots."""
+
+        excluded, included = self._clip_folder_filters()
+        folders = tuple(
+            folder
+            for folder in getattr(self, "_dest_folders", ())
+            if self._clip_destination_scannable(
+                folder, excluded, included
+            )
+        )
+        return folders, excluded, included
+
+    @staticmethod
+    def _clip_filter_attribute(kind: str) -> str:
+        return (
+            "clip_exclude_folders"
+            if kind == "exclude"
+            else "clip_include_folders"
+        )
+
+    def _set_clip_filter_folders(self, kind: str, values) -> None:
+        """Store one filter list, save it, and rebuild the dialog rows."""
+
+        attribute = self._clip_filter_attribute(kind)
+        excluded = self._settings.clip_exclude_folders
+        included = self._settings.clip_include_folders
+        if attribute == "clip_exclude_folders":
+            excluded = tuple(values)
+        else:
+            included = tuple(values)
+        self._settings = Settings(
+            clip_include_folders=included,
+            clip_exclude_folders=excluded,
+        )
+        self._save_preferences()
+        self._rebuild_clip_folder_filters()
+
+    def _rebuild_clip_folder_filters(self) -> None:
+        """Rebuild the folder-filter rows from the persisted lists."""
+
+        group = getattr(self, "_clip_folder_filters_group", None)
+        if group is None:
+            return
+        child = group.get_first_child()
+        while child is not None:
+            next_child = child.get_next_sibling()
+            group.remove(child)
+            child = next_child
+
+        excluded, included = self._clip_folder_filters()
+        group.add(
+            self._make_clip_filter_header(
+                "Excluded folders",
+                "CLIP never scans or caches anything inside these folders.",
+            )
+        )
+        for folder in excluded:
+            group.add(self._make_clip_filter_folder_row("exclude", folder))
+        group.add(
+            self._make_clip_action_row(
+                "Add folder…",
+                "Block a folder from CLIP scanning and suggestions.",
+                lambda: self._choose_clip_filter_folder("exclude"),
+            )
+        )
+
+        group.add(
+            self._make_clip_filter_header(
+                "Included folders",
+                "Re-enable a subfolder inside an excluded folder. This only "
+                "overrides an exclusion; it does not hide other folders.",
+            )
+        )
+        for folder in included:
+            group.add(self._make_clip_filter_folder_row("include", folder))
+        group.add(
+            self._make_clip_action_row(
+                "Add folder…",
+                "Re-enable a subfolder that is inside an excluded folder.",
+                lambda: self._choose_clip_filter_folder("include"),
+            )
+        )
+        self._sync_clip_dialog_height()
+
+    @staticmethod
+    def _make_clip_filter_header(title: str, subtitle: str) -> Adw.ActionRow:
+        row = Adw.ActionRow(title=title, subtitle=subtitle)
+        row.set_activatable(False)
+        return row
+
+    def _make_clip_filter_folder_row(
+        self, kind: str, folder: Path
+    ) -> Adw.ActionRow:
+        row = Adw.ActionRow(
+            title=folder.name or str(folder), subtitle=str(folder)
+        )
+        row.set_activatable(False)
+        if kind == "exclude":
+            action = "excluded"
+            tooltip = f"Stop excluding {folder}"
+        else:
+            action = "included"
+            tooltip = f"Stop including {folder}"
+        button = Gtk.Button(icon_name="user-trash-symbolic")
+        button.add_css_class("flat")
+        button.add_css_class("error")
+        button.set_tooltip_text(tooltip)
+        self._set_accessible_label(button, tooltip)
+        button.connect(
+            "clicked",
+            lambda _button, target=folder: self._remove_clip_filter_folder(
+                kind, target
+            ),
+        )
+        row.add_suffix(button)
+        return row
+
+    def _choose_clip_filter_folder(self, kind: str) -> None:
+        label = "excluded" if kind == "exclude" else "included"
+        dialog = Gtk.FileDialog(
+            title=f"Choose a folder to be {label}", modal=True
+        )
+        start = self.dest_root or (
+            self.folder.parent if self.folder is not None else None
+        )
+        if start is not None:
+            dialog.set_initial_folder(Gio.File.new_for_path(str(start)))
+        dialog.select_folder(
+            self,
+            None,
+            lambda dialog, result: self._on_clip_filter_folder_chosen(
+                kind, dialog, result
+            ),
+        )
+
+    def _on_clip_filter_folder_chosen(
+        self, kind: str, dialog: Gtk.FileDialog, result
+    ) -> None:
+        try:
+            gfile = dialog.select_folder_finish(result)
+        except GLib.Error:
+            return
+        path = gfile.get_path() if gfile is not None else None
+        if path:
+            self._add_clip_filter_folder(kind, Path(path))
+
+    def _add_clip_filter_folder(self, kind: str, folder: Path) -> None:
+        """Add *folder* to one filter list, then rescan what CLIP may see."""
+
+        try:
+            folder = resolve_path(Path(folder).expanduser())
+        except (OSError, RuntimeError, TypeError, ValueError) as exc:
+            self._toast(f"Can't use that folder: {exc}")
+            return
+        attribute = self._clip_filter_attribute(kind)
+        current = list(getattr(self._settings, attribute, ()))
+        target = str(folder)
+        known = {
+            str(resolve_path(Path(value))) for value in current
+        }
+        if target in known:
+            label = "excluded" if kind == "exclude" else "included"
+            self._toast(f"Already in the {label} folders.")
+            return
+
+        self._set_clip_filter_folders(kind, current + [target])
+        if kind == "exclude":
+            self._purge_clip_blocked_cache()
+        self.refresh_files()
+
+    def _remove_clip_filter_folder(
+        self, kind: str, folder: Path
+    ) -> None:
+        """Remove *folder* from one filter list and rescan."""
+
+        try:
+            target = str(resolve_path(Path(folder)))
+        except (OSError, RuntimeError, TypeError, ValueError):
+            target = str(folder)
+        attribute = self._clip_filter_attribute(kind)
+        current = list(getattr(self._settings, attribute, ()))
+        values = [
+            value
+            for value in current
+            if str(resolve_path(Path(value))) != target
+        ]
+        if len(values) == len(current):
+            return
+        self._set_clip_filter_folders(kind, values)
+        self.refresh_files()
+
+    def _purge_clip_blocked_cache(self) -> None:
+        """Delete cached embeddings inside the current exclusions."""
+
+        suggestions = getattr(self, "_suggestions", None)
+        remove = getattr(suggestions, "remove_blocked_folders", None)
+        if not callable(remove):
+            return
+        excluded, included = self._clip_folder_filters()
+        try:
+            if included:
+                remove(excluded, included_folders=included)
+            else:
+                remove(excluded)
+        except Exception as exc:  # noqa: BLE001 - filters stay usable
+            ml_env.log(f"cannot delete blocked embeddings: {exc}")
 
     def _build_clip_download_progress_row(self) -> Adw.ActionRow:
         row = Adw.ActionRow(title="Downloading CLIP model")
@@ -1521,9 +1809,10 @@ class MainWindow(Adw.ApplicationWindow):
         example ``dest/Self -> dest``) resolves to it.  Folders outside every
         destination (including other entries in the embedding cache) are
         rejected, and the source folder/tree, its ancestors, and the current
-        query image are rejected too.  The controller validates against the
-        requested folders; this is the UI's own defence against a stale or
-        crafted snapshot.
+        query image are rejected too.  User folder exclusions reject their
+        subtrees unless an inclusion override re-enables them.  The controller
+        validates against the requested folders; this is the UI's own defence
+        against a stale or crafted snapshot.
         """
 
         dest_root = getattr(self, "dest_root", None)
@@ -1537,6 +1826,7 @@ class MainWindow(Adw.ApplicationWindow):
         source = getattr(self, "folder", None)
         source = resolve_path(source) if source is not None else None
         query = self._current_query_path()
+        excluded, included = self._clip_folder_filters()
 
         allowed_roots: list[Path] = []
         for destination in getattr(self, "_dest_folders", ()):
@@ -1562,16 +1852,19 @@ class MainWindow(Adw.ApplicationWindow):
             if resolved_dest_root is not None and folder == resolved_dest_root:
                 return False
             if not any(
-                folder == root or root in folder.parents
-                for root in allowed_roots
+                is_within(folder, root) for root in allowed_roots
             ):
+                return False
+            # User exclusions apply unless an inclusion override re-enables
+            # the folder (or one of its ancestors).
+            if self._clip_folder_blocked(folder, excluded, included):
                 return False
             # The query image itself is not a folder candidate.
             if query is not None and folder == query:
                 return False
             if source is not None:
                 # The source folder itself and everything below it.
-                if folder == source or source in folder.parents:
+                if is_within(folder, source):
                     return False
                 # Every ancestor of the source folder.
                 if folder in source.parents:
@@ -1919,6 +2212,12 @@ class MainWindow(Adw.ApplicationWindow):
                 "No destination folders to scan."
             )
             return
+        folders, _excluded, _included = self._clip_scan_destinations()
+        if not folders:
+            self._set_suggestion_message(
+                "All destination folders are excluded from CLIP."
+            )
+            return
         self._suggestion_timer_id = GLib.timeout_add(
             150, self._start_suggestion_scan
         )
@@ -1942,18 +2241,28 @@ class MainWindow(Adw.ApplicationWindow):
             )
             return False
 
-        folders = tuple(self._dest_folders)
+        folders, excluded, included = self._clip_scan_destinations()
         if not folders:
-            self._set_suggestion_message("No destination folders to scan.")
+            if not getattr(self, "_dest_folders", ()):
+                message = "No destination folders to scan."
+            else:
+                message = "All destination folders are excluded from CLIP."
+            self._set_suggestion_message(message)
             return False
 
         query = self.images[self.index]
         upcoming = tuple(self.images[self.index + 1 : self.index + 3])
+        scan_kwargs = {}
+        if excluded:
+            scan_kwargs["blocked_folders"] = excluded
+            if included:
+                scan_kwargs["included_folders"] = included
         accepted = self._suggestions.request_scan(
             query,
             upcoming=upcoming,
             folders=folders,
             recursive=True,
+            **scan_kwargs,
         )
         if accepted is False:
             self._show_suggestion_notice("CLIP maintenance is running…")
