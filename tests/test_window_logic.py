@@ -1165,6 +1165,112 @@ class RefreshFilesTests(unittest.TestCase):
 
 
 @unittest.skipIf(MainWindow is None, "GTK/libadwaita is not available")
+class LoadFolderTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.source = self.root / "source"
+        self.source.mkdir()
+        self.image = self.source / "a.jpg"
+        self.image.write_bytes(b"image")
+        self.synced = []
+        self.visible_child = "viewer"
+
+    def make_window(self):
+        window = MainWindow.__new__(MainWindow)
+        window.folder = None
+        window.images = []
+        window.index = 0
+        window.sorted_count = 0
+        window._closed = False
+        window._cancel_suggestions = lambda: None
+        window._refresh_clip_dialog = lambda: None
+        window._prepare_dest_root = lambda _folder: None
+        window._show_current = lambda: None
+        window.set_title = lambda _title: None
+        window.folder_search = SimpleNamespace(get_text=lambda: "")
+        window.sidebar = SimpleNamespace(set_visible=lambda _value: None)
+        window.stack = SimpleNamespace(
+            set_visible_child_name=self.set_visible_child
+        )
+        window.title_widget = SimpleNamespace(
+            set_title=lambda _value: None,
+            set_subtitle=lambda _value: None,
+        )
+        window.empty_page = SimpleNamespace(
+            set_icon_name=lambda _value: None,
+            set_title=lambda _value: None,
+            set_description=lambda _value: None,
+        )
+        window.source_tree = SimpleNamespace(
+            set_current_folder=self.synced.append
+        )
+        return window
+
+    def set_visible_child(self, name):
+        self.visible_child = name
+
+    def test_empty_folder_shows_the_empty_page(self):
+        window = self.make_window()
+
+        with mock.patch.object(window_module, "find_images", return_value=[]):
+            MainWindow.load_folder(window, self.source)
+
+        self.assertEqual(self.visible_child, "empty")
+
+    def test_unreadable_folder_shows_the_empty_page(self):
+        window = self.make_window()
+
+        with mock.patch.object(
+            window_module, "find_images", side_effect=OSError("denied")
+        ):
+            MainWindow.load_folder(window, self.source)
+
+        self.assertEqual(self.visible_child, "empty")
+        self.assertEqual(self.synced, [None])
+
+    def test_successful_load_syncs_the_source_tree(self):
+        window = self.make_window()
+
+        with mock.patch.object(
+            window_module, "find_images", return_value=[self.image]
+        ):
+            MainWindow.load_folder(window, self.source)
+
+        self.assertEqual(self.synced, [self.source.resolve()])
+        self.assertEqual(window.images, [self.image])
+
+    def test_opening_the_current_folder_keeps_the_position(self):
+        window = self.make_window()
+        window.folder = self.source
+        window.images = [self.image]
+        window.index = 0
+        loads = []
+        reveals = []
+        window.load_folder = loads.append
+        window.source_tree = SimpleNamespace(reveal=reveals.append)
+
+        MainWindow._open_source_folder(window, self.source)
+
+        self.assertEqual(loads, [])
+        self.assertEqual(reveals, [self.source])
+
+    def test_opening_another_folder_loads_it(self):
+        other = self.root / "other"
+        other.mkdir()
+        window = self.make_window()
+        window.folder = other
+        window.images = [self.image]
+        loads = []
+        window.load_folder = loads.append
+
+        MainWindow._open_source_folder(window, self.source)
+
+        self.assertEqual(loads, [self.source])
+
+
+@unittest.skipIf(MainWindow is None, "GTK/libadwaita is not available")
 class ClipDialogTests(unittest.TestCase):
     class FakeRow:
         def __init__(self):
@@ -1424,17 +1530,59 @@ class ClipDialogTests(unittest.TestCase):
         self.assertEqual(calls[0], "refresh")
         self.assertEqual(calls[-2:], ["scroll", ("present", window)])
 
-    def test_header_button_uses_clip_icon_and_label(self):
+    def test_header_has_only_the_source_toggle_and_title(self):
         source = inspect.getsource(MainWindow._build_ui)
+
+        self.assertIn('"sidebar-show-symbolic"', source)
+        self.assertIn("Gtk.ToggleButton()", source)
+        self.assertIn("Adw.OverlaySplitView()", source)
+        self.assertIn('"show-sidebar"', source)
+        self.assertIn("GObject.BindingFlags.BIDIRECTIONAL", source)
+        self.assertIn("GObject.BindingFlags.SYNC_CREATE", source)
+        self.assertIn("header.pack_start(self.source_toggle)", source)
+        self.assertIn("header.set_title_widget(self.title_widget)", source)
+
+        self.assertNotIn("pack_end", source)
+        self.assertNotIn("Gio.Menu", source)
+        self.assertNotIn("MenuButton", source)
+        self.assertNotIn("open_button", source)
+        self.assertNotIn("undo_button", source)
+        self.assertNotIn("clip_button", source)
+
+    def test_bottom_bar_has_gear_and_rescan_buttons(self):
+        source = inspect.getsource(MainWindow._build_bottom_bar)
+
+        self.assertIn('icon_name="emblem-system-symbolic"', source)
+        self.assertIn('"CLIP settings"', source)
         self.assertIn('icon_name="system-search-symbolic"', source)
-        self.assertIn('label="CLIP"', source)
-        self.assertIn("CLIP search options", source)
-        pack = source.index("header.pack_end(self.undo_button)")
-        self.assertLess(pack, source.index("header.pack_end(self.open_button)"))
-        self.assertLess(
-            source.index("header.pack_end(self.open_button)"),
-            source.index("header.pack_end(self.clip_button)"),
+        self.assertIn('"Rescan files (Ctrl+R)"', source)
+        self.assertIn("_on_clip_clicked", source)
+        self.assertIn("_on_rescan_clicked", source)
+        self.assertIn(
+            "toolbar.add_bottom_bar(self._build_bottom_bar())",
+            inspect.getsource(MainWindow._build_ui),
         )
+
+    def test_undo_button_is_below_remove_photo_in_the_sidebar(self):
+        source = inspect.getsource(MainWindow._build_sidebar)
+
+        remove = source.index("self.sidebar.append(self.remove_button)")
+        undo = source.index("self.sidebar.append(self.undo_button)")
+        hint = source.index("self.sidebar.append(hint)")
+
+        self.assertLess(remove, undo)
+        self.assertLess(undo, hint)
+        self.assertIn('"edit-undo-symbolic"', source)
+        self.assertIn('"Undo"', source)
+
+    def test_rescan_button_refreshes_files(self):
+        calls = []
+        window = MainWindow.__new__(MainWindow)
+        window.refresh_files = lambda: calls.append("refresh")
+
+        MainWindow._on_rescan_clicked(window, None)
+
+        self.assertEqual(calls, ["refresh"])
 
     def test_dialog_uses_cached_stats_and_enables_bytes_only_cache(self):
         suggestions = self.FakeSuggestions(installed=True)

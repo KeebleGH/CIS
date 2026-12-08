@@ -69,6 +69,48 @@ def resolve_path(path: Path) -> Path:
         return Path(path)
 
 
+def resolve_path_input(text: str, base: Path) -> Path:
+    """Resolve a user-typed folder path against *base*.
+
+    Surrounding whitespace is ignored, ``~`` is expanded, and relative paths
+    are resolved against *base*.  ``ValueError`` is raised for empty input or
+    a home directory that cannot be expanded.
+    """
+
+    text = text.strip()
+    if not text:
+        raise ValueError("Folder path can't be empty.")
+    try:
+        path = Path(text).expanduser()
+    except (OSError, RuntimeError) as exc:
+        raise ValueError(f"Can't expand that path: {exc}") from exc
+    if not path.is_absolute():
+        path = Path(base) / path
+    return resolve_path(path)
+
+
+def has_visible_subfolder(folder: Path) -> bool:
+    """True when *folder* directly contains a non-hidden subdirectory.
+
+    The scan stops at the first match.  Unreadable or missing folders return
+    ``False`` instead of raising, which keeps the folder tree usable.
+    """
+
+    try:
+        with os.scandir(folder) as entries:
+            for entry in entries:
+                if entry.name.startswith("."):
+                    continue
+                try:
+                    if entry.is_dir():
+                        return True
+                except OSError:
+                    continue
+    except OSError:
+        return False
+    return False
+
+
 def is_image(path: Path) -> bool:
     """True for a visible file with a supported image extension."""
 
