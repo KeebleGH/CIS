@@ -280,6 +280,7 @@ fi
 add_target "desktop" "$desktop_file"
 add_target "icon" "$icons_root/scalable/apps/$icon_id.svg"
 add_target "icon" "$icons_root/symbolic/apps/$icon_id-symbolic.svg"
+add_target "metadata" "$data_home/fanart-sort/installed.json"
 
 if [ "$keep_venv" = 0 ]; then
     add_target "ml-venv" "$venv"

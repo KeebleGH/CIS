@@ -38,6 +38,56 @@ say() { printf '%s\n' "$*"; }
 warn() { printf 'fanart-sort: %s\n' "$*" >&2; }
 die() { warn "$*"; exit 1; }
 
+read_version() {
+    _version=$(sed -n 's/^VERSION = "\([^"]*\)".*/\1/p' \
+        "$repo/fanartsort/core.py" 2>/dev/null || true)
+    [ -n "$_version" ] || _version=unknown
+    printf '%s\n' "$_version"
+}
+
+read_commit() {
+    if command -v git >/dev/null 2>&1; then
+        _tree=$(git -C "$repo" rev-parse --is-inside-work-tree \
+            2>/dev/null || true)
+        _prefix=$(git -C "$repo" rev-parse --show-prefix \
+            2>/dev/null || true)
+        if [ "$_tree" = true ] && [ -z "$_prefix" ]; then
+            _commit=$(git -C "$repo" rev-parse --short HEAD \
+                2>/dev/null || true)
+            if [ -n "$_commit" ]; then
+                printf '%s\n' "$_commit"
+                return 0
+            fi
+        fi
+    fi
+    printf 'unknown\n'
+}
+
+usage() {
+    cat <<'EOF'
+Usage: scripts/install.sh [options]
+
+Install the Fanart Sorter launcher, desktop entry and icons for the current user.
+
+Options:
+  --update         pull the latest changes, then reinstall
+  -h, --help       show this help
+EOF
+}
+
+update=0
+for arg in "$@"; do
+    case $arg in
+        --update) update=1 ;;
+        -h|--help) usage; exit 0 ;;
+        *)
+            warn "unknown option: $arg"
+            usage >&2
+            exit 2
+            ;;
+    esac
+done
+
 case $HOME in
     '') die "HOME is not set" ;;
     /*) ;;
@@ -53,6 +103,45 @@ done
 
 [ -f "$launcher" ] || die "missing launcher: $launcher"
 [ -f "$template" ] || die "missing desktop template: $template"
+
+if [ "$update" = 1 ]; then
+    command -v git >/dev/null 2>&1 || \
+        die "git is required for --update; install git first"
+    work_tree=$(git -C "$repo" rev-parse --is-inside-work-tree \
+        2>/dev/null || true)
+    [ "$work_tree" = true ] || \
+        die "not at the root of a git checkout: $repo; re-clone the repository or download the new release"
+    prefix=$(git -C "$repo" rev-parse --show-prefix 2>/dev/null || true)
+    [ -z "$prefix" ] || \
+        die "not at the root of a git checkout: $repo; re-clone the repository or download the new release"
+
+    old_version=$(read_version)
+    old_commit=$(git -C "$repo" rev-parse --short HEAD)
+    say "Updating Fanart Sorter $old_version ($old_commit)…"
+
+    diff_status=0
+    git -C "$repo" diff-index --quiet HEAD -- || diff_status=$?
+    case $diff_status in
+        0) ;;
+        1) die "local changes in $repo; commit or stash them before updating" ;;
+        *) die "could not inspect the working tree in $repo" ;;
+    esac
+
+    branch=$(git -C "$repo" symbolic-ref --quiet --short HEAD 2>/dev/null || true)
+    [ -n "$branch" ] || \
+        die "cannot update from a detached HEAD; check out a branch first"
+    if ! git -C "$repo" config --get "branch.$branch.remote" >/dev/null 2>&1 || \
+            ! git -C "$repo" config --get "branch.$branch.merge" \
+                >/dev/null 2>&1; then
+        die "branch $branch has no upstream; set one with: git branch --set-upstream-to=<remote>/<branch>"
+    fi
+
+    git -C "$repo" pull --ff-only || die "git pull --ff-only failed"
+
+    new_version=$(read_version)
+    new_commit=$(git -C "$repo" rev-parse --short HEAD)
+    say "$old_version ($old_commit) → $new_version ($new_commit)"
+fi
 
 say "Installing Fanart Sorter to $data_home"
 
@@ -116,6 +205,34 @@ fi
 if command -v gtk-update-icon-cache >/dev/null 2>&1 && \
         [ -f "$icons_root/index.theme" ]; then
     gtk-update-icon-cache -f -t "$icons_root" >/dev/null 2>&1 || true
+fi
+
+# Remember what is installed so future tooling can tell when it is stale.
+version=$(read_version)
+commit=$(read_commit)
+metadata_dir=$data_home/fanart-sort
+metadata_file=$metadata_dir/installed.json
+if ! mkdir -p -- "$metadata_dir"; then
+    warn "could not create $metadata_dir; skipping install metadata"
+elif ! python3 - "$metadata_file" "$version" "$commit" <<'PY'
+import json
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+target, version, commit = sys.argv[1:4]
+data = {
+    "version": version,
+    "commit": commit,
+    "installed_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+}
+try:
+    Path(target).write_text(json.dumps(data) + "\n", encoding="utf-8")
+except OSError:
+    sys.exit(1)
+PY
+then
+    warn "could not write install metadata: $metadata_file"
 fi
 
 say "Installed:"

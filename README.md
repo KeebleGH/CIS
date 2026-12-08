@@ -78,6 +78,20 @@ The installer needs no root. On first launch, the app may install `numpy`,
 `Pillow`, and `onnxruntime` into a private environment (about 100–150 MB).
 You can skip that and still sort manually.
 
+## Update
+
+From your clone:
+
+```bash
+./scripts/install.sh --update
+```
+
+It pulls with `--ff-only`, refuses if you have tracked local changes (untracked
+files are fine), then refreshes the launcher, icons, and menu entry. It requires
+a git clone checked out on a branch with an upstream; a pull can still abort if
+an incoming file would overwrite an untracked one. (`git pull &&
+./scripts/install.sh` also works.)
+
 ## Keyboard shortcuts
 
 | Shortcut | Action |
