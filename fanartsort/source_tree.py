@@ -18,6 +18,7 @@ gi.require_version("Adw", "1")
 
 from gi.repository import Gdk, Gio, GLib, Gtk, Pango
 
+from .breadcrumb import BreadcrumbBar
 from .core import (
     has_visible_subfolder,
     natural_key,
@@ -287,14 +288,17 @@ class SourceTreePanel(FolderTreePanel):
         path_row = Gtk.Box(
             orientation=Gtk.Orientation.HORIZONTAL, spacing=6
         )
-        self.path_entry = Gtk.Entry()
-        self.path_entry.set_hexpand(True)
-        self.path_entry.set_placeholder_text("Folder path")
-        self.path_entry.set_tooltip_text(
-            "Type an absolute path, ~/path, or a path relative to Home "
-            "and press Enter"
+        self.path_bar = BreadcrumbBar(
+            on_crumb_activated=self._on_folder_activated,
+            on_submit=self._on_path_activate,
+            placeholder="Folder path",
+            edit_tooltip="Edit source folder path",
+            tooltip=(
+                "Click a folder to open it; use the pencil to type an "
+                "absolute path, ~/path, or a path relative to Home"
+            ),
         )
-        self.path_entry.connect("activate", self._on_path_activate)
+        self.path_entry = self.path_bar.entry
         self.path_entry.connect("changed", self._on_path_changed)
 
         self.folder_button = Gtk.Button(icon_name="folder-open-symbolic")
@@ -305,7 +309,7 @@ class SourceTreePanel(FolderTreePanel):
         )
         self.folder_button.connect("clicked", self._on_browse_clicked)
 
-        path_row.append(self.path_entry)
+        path_row.append(self.path_bar)
         path_row.append(self.folder_button)
         # The shared base appends the scroller; prepend the header controls
         # so they stay above it.
@@ -330,18 +334,19 @@ class SourceTreePanel(FolderTreePanel):
     def _on_path_changed(self, _entry: Gtk.Entry) -> None:
         self.path_entry.remove_css_class("error")
 
-    def _on_path_activate(self, _entry: Gtk.Entry) -> None:
+    def _on_path_activate(self) -> bool:
         text = self.path_entry.get_text().strip()
         try:
             folder = self._resolve_entry(text)
         except ValueError as exc:
             self._reject_path(str(exc) or "Type a folder path first.")
-            return
+            return False
         if not folder.is_dir():
             self._reject_path(f"Not a folder: {folder}")
-            return
+            return False
         self.path_entry.remove_css_class("error")
         self._on_folder_activated(folder)
+        return True
 
     def _resolve_entry(self, text: str) -> Path:
         return resolve_path_input(text, self._home)
@@ -356,15 +361,9 @@ class SourceTreePanel(FolderTreePanel):
     # -- Current folder ---------------------------------------------------
 
     def set_current_folder(self, folder: Path | None) -> None:
-        """Highlight *folder* in the tree and show it in the path box."""
+        """Highlight *folder* in the tree and show it in the path bar."""
 
-        if folder is None:
-            self.path_entry.set_text("")
-            self.path_entry.remove_css_class("error")
-        else:
-            self.path_entry.set_text(str(folder))
-            self.path_entry.set_position(-1)
-            self.path_entry.remove_css_class("error")
+        self.path_bar.set_path(folder)
         self.reveal(folder)
 
     def reveal(self, folder: Path | None) -> None:

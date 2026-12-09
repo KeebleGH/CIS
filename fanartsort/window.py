@@ -14,6 +14,7 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk, Pango
 
 from . import ml_env
+from .breadcrumb import BreadcrumbBar
 from .core import (
     APP_DISPLAY_NAME,
     MoveRecord,
@@ -68,6 +69,17 @@ _CSS = b"""
 }
 .sidebar-title {
     font-weight: bold;
+}
+.crumb {
+    padding: 2px 5px;
+    border-radius: 6px;
+}
+.crumb:hover {
+    background-color: alpha(currentColor, 0.12);
+    box-shadow: inset 0 -1px alpha(currentColor, 0.45);
+}
+.breadcrumb-separator {
+    opacity: 0.5;
 }
 .dest-button {
     padding: 7px 9px;
@@ -1348,12 +1360,14 @@ class MainWindow(Adw.ApplicationWindow):
 
         dest_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
 
-        self.dest_entry = Gtk.Entry()
-        self.dest_entry.set_hexpand(True)
-        self.dest_entry.set_width_chars(10)
-        self.dest_entry.set_placeholder_text("/path/to/collection")
-        self.dest_entry.set_tooltip_text("Type a folder path and press Enter")
-        self.dest_entry.connect("activate", self._on_dest_entry_activate)
+        self.dest_breadcrumb = BreadcrumbBar(
+            on_crumb_activated=self._on_dest_crumb_activated,
+            on_submit=self._on_dest_entry_activate,
+            placeholder="/path/to/collection",
+            edit_tooltip="Edit destination path (Ctrl+L)",
+            tooltip="Click a folder to make it the destination",
+        )
+        self.dest_entry = self.dest_breadcrumb.entry
         self.dest_entry.connect("changed", self._on_dest_entry_changed)
 
         browse_button = Gtk.Button(icon_name="folder-open-symbolic")
@@ -1361,7 +1375,7 @@ class MainWindow(Adw.ApplicationWindow):
         browse_button.set_tooltip_text("Choose a destination folder…")
         browse_button.connect("clicked", self._on_dest_browse_clicked)
 
-        dest_row.append(self.dest_entry)
+        dest_row.append(self.dest_breadcrumb)
         dest_row.append(browse_button)
         self.sidebar.append(dest_row)
 
@@ -1731,6 +1745,11 @@ class MainWindow(Adw.ApplicationWindow):
 
     # -- Destination folder ----------------------------------------------
 
+    def _on_dest_crumb_activated(self, path: Path) -> bool:
+        """Re-root the destination tree from a clicked breadcrumb."""
+
+        return self._apply_dest_root(path, from_user=True)
+
     def _apply_dest_root(self, path: Path, from_user: bool) -> bool:
         path = path.expanduser()
         try:
@@ -1751,9 +1770,7 @@ class MainWindow(Adw.ApplicationWindow):
         self.dest_tree.set_root(path, excluded=self.folder)
         if self.folder_search.get_text():
             self.folder_search.set_text("")
-        self.dest_entry.set_text(str(path))
-        self.dest_entry.set_position(-1)
-        self.dest_entry.remove_css_class("error")
+        self.dest_breadcrumb.set_path(path)
         self._refresh_dest_folders()
         return True
 
@@ -2671,16 +2688,16 @@ class MainWindow(Adw.ApplicationWindow):
         if self._suggestions is not None:
             self._suggestions.close()
 
-    def _apply_dest_from_entry(self) -> None:
+    def _apply_dest_from_entry(self) -> bool:
         text = self.dest_entry.get_text().strip()
         if not text:
             self.dest_entry.add_css_class("error")
             self._toast("Type a folder path first.")
-            return
-        self._apply_dest_root(Path(text), from_user=True)
+            return False
+        return self._apply_dest_root(Path(text), from_user=True)
 
-    def _on_dest_entry_activate(self, _entry: Gtk.Entry) -> None:
-        self._apply_dest_from_entry()
+    def _on_dest_entry_activate(self) -> bool:
+        return self._apply_dest_from_entry()
 
     def _on_dest_entry_changed(self, _entry: Gtk.Entry) -> None:
         self.dest_entry.remove_css_class("error")
@@ -3216,6 +3233,15 @@ class MainWindow(Adw.ApplicationWindow):
         if self._widget_is_within(clicked, container):
             return
 
+        # Clicking the pencil of the bar being edited moves focus within
+        # the bar; keep the entry focused so its typed text survives.
+        breadcrumb = self._breadcrumb_ancestor(container)
+        if (
+            breadcrumb is not None
+            and self._widget_is_within(clicked, breadcrumb)
+        ):
+            return
+
         self.set_focus(None)
         self._clear_text_selection(container)
 
@@ -3254,6 +3280,14 @@ class MainWindow(Adw.ApplicationWindow):
             widget = widget.get_parent()
         return False
 
+    @staticmethod
+    def _breadcrumb_ancestor(widget) -> BreadcrumbBar | None:
+        while widget is not None:
+            if isinstance(widget, BreadcrumbBar):
+                return widget
+            widget = widget.get_parent()
+        return None
+
     def _on_key_pressed(
         self,
         _controller: Gtk.EventControllerKey,
@@ -3273,9 +3307,26 @@ class MainWindow(Adw.ApplicationWindow):
         ):
             self.refresh_files()
             return True
-
         focus = self.get_focus()
-        if isinstance(focus, (Gtk.Entry, Gtk.SearchEntry, Gtk.Text)):
+        text_focus = isinstance(
+            focus, (Gtk.Entry, Gtk.SearchEntry, Gtk.Text)
+        )
+        if text_focus and (
+            self._text_focus_container(focus)
+            is not self.dest_breadcrumb.entry
+        ):
+            return False
+
+        if state & Gdk.ModifierType.CONTROL_MASK and keyval in (
+            Gdk.KEY_l,
+            Gdk.KEY_L,
+        ):
+            if not self.sidebar.get_visible():
+                return False
+            self.dest_breadcrumb.begin_edit()
+            return True
+
+        if text_focus:
             return False
 
         if state & Gdk.ModifierType.CONTROL_MASK and keyval in (

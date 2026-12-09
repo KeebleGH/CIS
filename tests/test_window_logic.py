@@ -2483,10 +2483,9 @@ class FolderTreeContractTests(unittest.TestCase):
         window.folder = self.source
         window._dest_root_auto = True
         window.folder_search = SimpleNamespace(get_text=lambda: "")
-        window.dest_entry = SimpleNamespace(
-            set_text=lambda _text: None,
-            set_position=lambda _position: None,
-            remove_css_class=lambda _name: None,
+        shown_paths = []
+        window.dest_breadcrumb = SimpleNamespace(
+            set_path=shown_paths.append,
         )
         window._cancel_suggestions = lambda: None
         window._refresh_dest_folders = lambda: None
@@ -2505,6 +2504,7 @@ class FolderTreeContractTests(unittest.TestCase):
         self.assertEqual(
             self.tree_calls[-1], (self.dest.resolve(), self.source)
         )
+        self.assertEqual(shown_paths, [self.dest.resolve()])
 
     def test_sidebar_builds_the_tree_page_and_explains_the_clicks(self):
         source = inspect.getsource(MainWindow._build_sidebar)
@@ -2519,6 +2519,194 @@ class FolderTreeContractTests(unittest.TestCase):
         self.assertNotIn(
             "Click a folder to move the current image", source
         )
+
+
+@unittest.skipIf(MainWindow is None, "GTK/libadwaita is not available")
+class DestinationBreadcrumbTests(unittest.TestCase):
+    class FakeEntry:
+        def __init__(self, text=""):
+            self.text = text
+            self.classes = set()
+
+        def get_text(self):
+            return self.text
+
+        def add_css_class(self, name):
+            self.classes.add(name)
+
+        def remove_css_class(self, name):
+            self.classes.discard(name)
+
+    class FakeSearchEntry:
+        pass
+
+    class FakeText:
+        pass
+
+    def make_window(self, text=""):
+        window = MainWindow.__new__(MainWindow)
+        window.dest_entry = self.FakeEntry(text)
+        window.toasts = []
+        window._toast = window.toasts.append
+        return window
+
+    def press_ctrl_l(self, window, focus=None):
+        window.get_focus = lambda: focus
+        fake_gtk = SimpleNamespace(
+            Entry=self.FakeEntry,
+            SearchEntry=self.FakeSearchEntry,
+            Text=self.FakeText,
+        )
+        with mock.patch.object(window_module, "Gtk", fake_gtk):
+            return MainWindow._on_key_pressed(
+                window,
+                None,
+                Gdk.KEY_l,
+                0,
+                Gdk.ModifierType.CONTROL_MASK,
+            )
+
+    def test_crumb_activation_marks_destination_as_user_chosen(self):
+        window = MainWindow.__new__(MainWindow)
+        calls = []
+        window._apply_dest_root = (
+            lambda path, from_user: calls.append(
+                (path, from_user)
+            )
+            or True
+        )
+        path = Path("/tmp/collection")
+
+        accepted = MainWindow._on_dest_crumb_activated(window, path)
+
+        self.assertTrue(accepted)
+        self.assertEqual(calls, [(path, True)])
+
+    def test_sidebar_wires_crumbs_to_the_user_destination_callback(self):
+        source = inspect.getsource(MainWindow._build_sidebar)
+
+        self.assertIn(
+            "on_crumb_activated=self._on_dest_crumb_activated",
+            source,
+        )
+
+    def test_empty_destination_entry_stays_in_edit_mode(self):
+        window = self.make_window("   ")
+
+        self.assertFalse(MainWindow._apply_dest_from_entry(window))
+
+        self.assertIn("error", window.dest_entry.classes)
+        self.assertEqual(
+            window.toasts, ["Type a folder path first."]
+        )
+
+    def test_invalid_destination_entry_stays_in_edit_mode(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            missing = Path(tmp) / "missing"
+            window = self.make_window(str(missing))
+
+            self.assertFalse(
+                MainWindow._apply_dest_from_entry(window)
+            )
+
+        self.assertIn("error", window.dest_entry.classes)
+        self.assertEqual(len(window.toasts), 1)
+        self.assertIn("Not a folder", window.toasts[0])
+
+    def test_valid_destination_entry_applies_as_user_chosen(self):
+        window = self.make_window("/tmp/collection")
+        calls = []
+        window._apply_dest_root = (
+            lambda path, from_user: calls.append(
+                (path, from_user)
+            )
+            or True
+        )
+
+        self.assertTrue(MainWindow._apply_dest_from_entry(window))
+
+        self.assertEqual(
+            calls, [(Path("/tmp/collection"), True)]
+        )
+
+    def test_destination_entry_activate_returns_the_apply_result(self):
+        window = self.make_window()
+        for result in (True, False):
+            with self.subTest(result=result):
+                window._apply_dest_from_entry = (
+                    lambda value=result: value
+                )
+                self.assertEqual(
+                    MainWindow._on_dest_entry_activate(window),
+                    result,
+                )
+
+    def test_ctrl_l_starts_destination_path_edit(self):
+        window = MainWindow.__new__(MainWindow)
+        edits = []
+        window.dest_breadcrumb = SimpleNamespace(
+            entry=self.FakeEntry(),
+            begin_edit=lambda: edits.append(True),
+        )
+        window.sidebar = SimpleNamespace(
+            get_visible=lambda: True
+        )
+
+        accepted = self.press_ctrl_l(window)
+
+        self.assertTrue(accepted)
+        self.assertEqual(edits, [True])
+
+    def test_ctrl_l_refocuses_an_active_destination_edit(self):
+        window = MainWindow.__new__(MainWindow)
+        entry = self.FakeEntry("typed")
+        edits = []
+        window.dest_breadcrumb = SimpleNamespace(
+            entry=entry,
+            begin_edit=lambda: edits.append(True),
+        )
+        window.sidebar = SimpleNamespace(
+            get_visible=lambda: True
+        )
+
+        accepted = self.press_ctrl_l(window, focus=entry)
+
+        self.assertTrue(accepted)
+        self.assertEqual(edits, [True])
+
+    def test_ctrl_l_ignores_focus_in_another_text_widget(self):
+        window = MainWindow.__new__(MainWindow)
+        edits = []
+        window.dest_breadcrumb = SimpleNamespace(
+            entry=self.FakeEntry(),
+            begin_edit=lambda: edits.append(True),
+        )
+        window.sidebar = SimpleNamespace(
+            get_visible=lambda: True
+        )
+
+        accepted = self.press_ctrl_l(
+            window, focus=self.FakeEntry("search")
+        )
+
+        self.assertFalse(accepted)
+        self.assertEqual(edits, [])
+
+    def test_ctrl_l_is_ignored_while_the_sidebar_is_hidden(self):
+        window = MainWindow.__new__(MainWindow)
+        edits = []
+        window.dest_breadcrumb = SimpleNamespace(
+            entry=self.FakeEntry(),
+            begin_edit=lambda: edits.append(True),
+        )
+        window.sidebar = SimpleNamespace(
+            get_visible=lambda: False
+        )
+
+        accepted = self.press_ctrl_l(window)
+
+        self.assertFalse(accepted)
+        self.assertEqual(edits, [])
 
 
 @unittest.skipIf(MainWindow is None, "GTK/libadwaita is not available")
@@ -2549,10 +2737,8 @@ class LoadFolderTests(unittest.TestCase):
         window._show_current = lambda: None
         window.set_title = lambda _title: None
         window.folder_search = SimpleNamespace(get_text=lambda: "")
-        window.dest_entry = SimpleNamespace(
-            set_text=lambda _text: None,
-            set_position=lambda _position: None,
-            remove_css_class=lambda _name: None,
+        window.dest_breadcrumb = SimpleNamespace(
+            set_path=lambda _path: None,
         )
         window.folders_count = SimpleNamespace(
             set_text=lambda _text: None
@@ -4335,6 +4521,22 @@ class WindowPressedTests(unittest.TestCase):
         self.press(focus, other_text)
 
         self.assertEqual(self.focus_calls, [None])
+
+    def test_click_on_breadcrumb_pencil_keeps_focus(self):
+        class FakeBreadcrumb(self.Widget):
+            pass
+
+        bar = FakeBreadcrumb()
+        entry = self.Entry(bar)
+        focus = self.Text(entry)
+        pencil = self.Widget(bar)
+
+        with mock.patch.object(
+            window_module, "BreadcrumbBar", FakeBreadcrumb
+        ):
+            self.press(focus, pencil)
+
+        self.assertEqual(self.focus_calls, [])
 
     def test_non_text_focus_is_ignored(self):
         self.window.get_focus = lambda: self.Widget()

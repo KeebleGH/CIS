@@ -22,11 +22,18 @@ there and advance to the next one.
 
 - **Source folder tree:** a collapsible panel on the left shows the folders in
   your Home directory; click a folder to sort the images directly inside it.
+  The breadcrumb bar above it opens any ancestor as the source folder.
 - **Destination folder tree:** the right sidebar shows the folders inside your
   destination. Single click expands a folder; double-click a folder's name
-  moves the current image into it.
-- **Path box:** type an absolute path, a `~` path, or a path relative to Home in
-  the box and press `Enter`; the folder button beside it opens the file chooser.
+  moves the current image into it. The breadcrumb bar above it re-roots the
+  destination when you click an ancestor folder.
+- **Path bars:** folder paths show as clickable breadcrumbs with `/`
+  separators; hover a segment to highlight it. When the path is too long for
+  the bar, leading folders collapse into a `...` button that lists every hidden
+  ancestor. The pencil button swaps the crumbs for a text entry: type an
+  absolute path, a `~` path, or a path relative to Home, then press `Enter` to
+  apply it or `Escape` to cancel. The folder button beside each bar opens the
+  file chooser.
 - **Suggested folders:** with CLIP enabled, the five closest folders inside your destination folder appear at the top, including nested subfolders.
 - **Search or create:** type to filter destination folders; press `Enter` to move to a unique match or create the typed folder.
 - **Skip:** leave an image for later.
@@ -102,6 +109,7 @@ an incoming file would overwrite an untracked one. (`git pull &&
 | Shortcut | Action |
 |---|---|
 | `Ctrl+O` | Open a folder |
+| `Ctrl+L` | Edit the destination path |
 | `←` / `→` | Previous / next image |
 | `S` | Skip the current image |
 | `1`–`5` | Move to suggested folder 1–5 |
