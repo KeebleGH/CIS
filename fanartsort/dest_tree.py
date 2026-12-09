@@ -6,7 +6,7 @@ currently being sorted, and guards against symlinks that point back to the
 directory being listed or to one of its ancestors.  Those links would
 otherwise let lazy expansion walk upward forever.
 
-A single click expands a row; a double click (or Enter on the selected row)
+Use the row's chevron to expand or collapse it.  A click on the row content
 moves the current image into that folder.
 """
 
@@ -51,7 +51,7 @@ class DestTreePanel(FolderTreePanel):
     ) -> None:
         super().__init__(
             on_folder_activated=on_folder_activated,
-            toggle_on_single_click=True,
+            connect_activate=False,
         )
         self._root: Path | None = None
         self._excluded: Path | None = None

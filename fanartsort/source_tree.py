@@ -71,14 +71,13 @@ class FolderTreePanel(Gtk.Box):
         self,
         *,
         on_folder_activated: Callable[[Path], None],
-        toggle_on_single_click: bool,
+        connect_activate: bool,
         spacing: int = 0,
     ) -> None:
         super().__init__(
             orientation=Gtk.Orientation.VERTICAL, spacing=spacing
         )
         self._on_folder_activated = on_folder_activated
-        self._toggle_on_single_click = toggle_on_single_click
         self.root_list: Gtk.DirectoryList | None = None
         self.tree_model: Gtk.TreeListModel | None = None
 
@@ -97,7 +96,8 @@ class FolderTreePanel(Gtk.Box):
         self.tree_view.add_css_class("navigation-sidebar")
         self.tree_view.set_show_separators(False)
         self.tree_view.set_single_click_activate(False)
-        self.tree_view.connect("activate", self._on_row_activate)
+        if connect_activate:
+            self.tree_view.connect("activate", self._on_row_activate)
 
         scrolled = Gtk.ScrolledWindow()
         scrolled.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
@@ -218,22 +218,13 @@ class FolderTreePanel(Gtk.Box):
     def _on_content_clicked(
         self,
         _gesture: Gtk.GestureClick,
-        n_press: int,
+        _n_press: int,
         _x: float,
         _y: float,
         content: Gtk.Box,
     ) -> None:
         row = content._folder_row
-        if row is None:
-            return
-        if self._toggle_on_single_click:
-            # Only the first press toggles: a double click also emits
-            # n_press == 1 for its first press, but its second press must not
-            # collapse the row again before the ListView activates it.
-            if n_press != 1:
-                return
-            row.set_expanded(not row.get_expanded())
-        else:
+        if row is not None:
             self._activate_row(row)
 
     def _on_row_activate(
@@ -267,7 +258,7 @@ class SourceTreePanel(FolderTreePanel):
     ) -> None:
         super().__init__(
             on_folder_activated=on_folder_activated,
-            toggle_on_single_click=False,
+            connect_activate=True,
             spacing=10,
         )
         self._on_browse = on_browse

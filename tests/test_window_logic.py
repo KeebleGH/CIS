@@ -2512,13 +2512,9 @@ class FolderTreeContractTests(unittest.TestCase):
         self.assertIn("DestTreePanel", source)
         self.assertIn('add_named(self.dest_tree, "tree")', source)
         self.assertIn(
-            "Click a folder to expand it; double-click a folder's name",
-            source,
+            "Click a folder to move the current image there.", source
         )
-        self.assertIn("to move the current image there.", source)
-        self.assertNotIn(
-            "Click a folder to move the current image", source
-        )
+        self.assertNotIn("double-click", source)
 
 
 @unittest.skipIf(MainWindow is None, "GTK/libadwaita is not available")

@@ -8,18 +8,19 @@ them without GTK widgets.
 import tempfile
 import unittest
 from pathlib import Path
-from types import SimpleNamespace
 from unittest import mock
 
 try:
     import gi
 
     gi.require_version("Gtk", "4.0")
-    from gi.repository import Gio, Gtk
+    from gi.repository import Gio
 
     from fanartsort.dest_tree import DestTreePanel
+    from fanartsort.source_tree import FolderTreePanel
 except (ImportError, ValueError):  # pragma: no cover - GTK is optional
     DestTreePanel = None  # type: ignore[assignment]
+    FolderTreePanel = None  # type: ignore[assignment]
 
 
 def file_info(name, *, path=None, is_dir=True, hidden=False):
@@ -197,37 +198,68 @@ class DestTreeFilterTests(unittest.TestCase):
 @unittest.skipIf(DestTreePanel is None, "GTK is not available")
 class DestTreeClickTests(unittest.TestCase):
     def panel(self):
-        panel = DestTreePanel.__new__(DestTreePanel)
-        panel._toggle_on_single_click = True
-        return panel
+        return DestTreePanel.__new__(DestTreePanel)
 
-    def test_first_click_toggles_expansion(self):
+    def click(self, panel, row, n_press=1):
+        DestTreePanel._on_content_clicked(
+            panel, None, n_press, 0.0, 0.0, FakeContent(row)
+        )
+
+    def test_first_click_moves_the_image_without_toggling(self):
         panel = self.panel()
-        row = FakeRow(expanded=False)
-        content = FakeContent(row)
+        opened = []
+        panel._on_folder_activated = opened.append
 
-        DestTreePanel._on_content_clicked(
-            panel, None, 1, 0.0, 0.0, content
-        )
-        self.assertTrue(row.expanded)
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp) / "Art"
+            folder.mkdir()
+            row = FakeRow(info=file_info("Art", path=folder))
 
-        DestTreePanel._on_content_clicked(
-            panel, None, 1, 0.0, 0.0, content
-        )
-        self.assertFalse(row.expanded)
-        self.assertEqual(row.set_calls, [True, False])
+            self.click(panel, row)
 
-    def test_double_click_does_not_toggle_twice(self):
-        panel = self.panel()
-        row = FakeRow(expanded=False)
-        content = FakeContent(row)
-
-        DestTreePanel._on_content_clicked(
-            panel, None, 2, 0.0, 0.0, content
-        )
-
+        self.assertEqual(opened, [folder])
         self.assertFalse(row.expanded)
         self.assertEqual(row.set_calls, [])
+
+    def test_second_release_activates_again(self):
+        panel = self.panel()
+        opened = []
+        panel._on_folder_activated = opened.append
+
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp) / "Art"
+            folder.mkdir()
+            row = FakeRow(info=file_info("Art", path=folder))
+
+            self.click(panel, row, n_press=2)
+
+        self.assertEqual(opened, [folder])
+
+    def test_double_click_activates_twice(self):
+        panel = self.panel()
+        opened = []
+        panel._on_folder_activated = opened.append
+
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp) / "Art"
+            folder.mkdir()
+            row = FakeRow(info=file_info("Art", path=folder))
+
+            self.click(panel, row, n_press=1)
+            self.click(panel, row, n_press=2)
+
+        self.assertEqual(opened, [folder, folder])
+
+    def test_chevron_expansion_does_not_move_an_image(self):
+        panel = self.panel()
+        opened = []
+        panel._on_folder_activated = opened.append
+        row = FakeRow(info=file_info("Art"))
+
+        row.set_expanded(True)
+        row.set_expanded(False)
+
+        self.assertEqual(opened, [])
 
     def test_clicking_without_a_bound_row_is_harmless(self):
         panel = self.panel()
@@ -261,39 +293,17 @@ class DestTreeClickTests(unittest.TestCase):
 
         self.assertEqual(opened, [])
 
-    def test_row_activate_dispatches_the_selected_tree_row(self):
-        panel = self.panel()
-        opened = []
-        panel._on_folder_activated = opened.append
-
-        with tempfile.TemporaryDirectory() as tmp:
-            folder = Path(tmp) / "Art"
-            folder.mkdir()
-            store = Gio.ListStore.new(Gio.FileInfo)
-            store.append(file_info("Art", path=folder))
-            model = Gtk.TreeListModel.new(
-                store, False, False, lambda _info: None
-            )
-            row = model.get_item(0)
-            panel.selection = SimpleNamespace(
-                get_item=lambda position: row
+    def test_dest_panel_disables_activate_without_a_click_policy(self):
+        with mock.patch.object(
+            FolderTreePanel, "__init__", return_value=None
+        ) as init:
+            panel = DestTreePanel.__new__(DestTreePanel)
+            DestTreePanel.__init__(
+                panel, on_folder_activated=lambda _path: None
             )
 
-            DestTreePanel._on_row_activate(panel, None, 0)
-
-        self.assertEqual(opened, [folder])
-
-    def test_row_activate_ignores_non_tree_rows(self):
-        panel = self.panel()
-        opened = []
-        panel._on_folder_activated = opened.append
-        panel.selection = SimpleNamespace(
-            get_item=lambda _position: object()
-        )
-
-        DestTreePanel._on_row_activate(panel, None, 0)
-
-        self.assertEqual(opened, [])
+        self.assertFalse(init.call_args.kwargs["connect_activate"])
+        self.assertNotIn("first_release_only", init.call_args.kwargs)
 
     def test_setting_a_root_builds_the_model_chain(self):
         panel = self.panel()
