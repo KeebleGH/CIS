@@ -22,11 +22,18 @@ image there and advance to the next one.
 
 - **Source folder tree:** a collapsible panel on the left shows the folders in
   your Home directory; click a folder to sort the images directly inside it.
+  The breadcrumb bar above it opens any ancestor as the source folder.
 - **Destination folder tree:** the right sidebar shows the folders inside your
   destination. Use the chevron to expand or collapse a folder; single click a
-  folder to move the current image into it.
-- **Path box:** type an absolute path, a `~` path, or a path relative to Home in
-  the box and press `Enter`; the folder button beside it opens the file chooser.
+  folder to move the current image into it. The breadcrumb bar above it
+  re-roots the destination when you click an ancestor folder.
+- **Path bars:** folder paths show as clickable breadcrumbs with `/`
+  separators; hover a segment to highlight it. When the path is too long for
+  the bar, leading folders collapse into a `...` button that lists every hidden
+  ancestor. The pencil button swaps the crumbs for a text entry: type an
+  absolute path, a `~` path, or a path relative to Home, then press `Enter` to
+  apply it or `Escape` to cancel. The folder button beside each bar opens the
+  file chooser.
 - **Suggested folders:** with CLIP enabled, the five closest folders inside your destination folder appear at the top, including nested subfolders.
 - **Search or create:** type to filter destination folders; press `Enter` to move to a unique match or create the typed folder.
 - **Skip:** leave an image for later.
@@ -102,6 +109,7 @@ an incoming file would overwrite an untracked one. (`git pull &&
 | Shortcut | Action |
 |---|---|
 | `Ctrl+O` | Open a folder |
+| `Ctrl+L` | Edit the destination path |
 | `←` / `→` | Previous / next image |
 | `S` | Skip the current image |
 | `1`–`5` | Move to suggested folder 1–5 |
@@ -125,6 +133,23 @@ such as `gachiakuta/Tamsy`. Folders outside the destination tree are never
 suggested, even when their images are already in the embedding cache. Nested
 suggestions show a dim parent path, and clicking one moves the image into that
 exact folder.
+
+The **Folder filters** page of the CLIP dialog controls destination folders
+only. It lists excluded destination folders; each one can get exceptions with
+**+ Except**, and those exceptions appear indented under their parent. Excluded
+destination folders and their subtrees are skipped by CLIP scanning and
+suggestions, and manual moves into a blocked destination do not relocate an
+embedding there. An exception re-enables that subfolder and its subtree, so
+excluding `/photos` while excepting `/photos/good` scans only the good
+destination subfolder. Excluding a folder with an equal exception consumes that
+exception; an ancestor exception still overrides the new exclusion for its
+subtree. Re-excluding an already excluded folder removes any leftover equal
+exception. Removing an excluded folder also removes every exception inside it,
+including one shown under a more specific nested exclusion. The source image
+(and the next images prepared for suggestions) is always embedded: filters never
+apply to the source side. When a change blocks more destinations, CLIP deletes
+the newly blocked cached embeddings and rescans automatically, and the
+exclusions and exceptions persist between runs.
 
 To enable it:
 

@@ -12,6 +12,7 @@ import shutil
 import threading
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Callable
 
 APP_NAME = "fanart-sort"
 APP_DISPLAY_NAME = "Fanart Sorter"
@@ -67,6 +68,19 @@ def resolve_path(path: Path) -> Path:
         return Path(path).resolve()
     except (OSError, RuntimeError, ValueError):
         return Path(path)
+
+
+def is_within(path: Path, root: Path) -> bool:
+    """True when *path* is *root* or one of its descendants.
+
+    Both paths are resolved with :func:`resolve_path` first, so symlinks and
+    ``..`` components compare consistently while an unusable path still falls
+    back to the unresolved value instead of raising.
+    """
+
+    path = resolve_path(Path(path))
+    root = resolve_path(Path(root))
+    return path == root or root in path.parents
 
 
 def resolve_path_input(text: str, base: Path) -> Path:
@@ -157,14 +171,16 @@ def find_images_recursive(
     *,
     errors: list[str] | None = None,
     cancel: threading.Event | None = None,
+    skip_dir: Callable[[Path], bool] | None = None,
 ) -> list[Path]:
     """Return every visible image below *folder*, in natural order.
 
     Hidden files and directories are ignored, and symlinked directories are
     not followed.  When *errors* is provided, unreadable subdirectories are
     recorded there and the walk continues with readable siblings; otherwise
-    the first ``OSError`` is raised.  Setting *cancel* aborts the walk with
-    ``InterruptedError``.
+    the first ``OSError`` is raised.  *skip_dir* can prune a directory (and
+    everything below it) before it is visited.  Setting *cancel* aborts the
+    walk with ``InterruptedError``.
     """
 
     if not folder.exists():
@@ -185,7 +201,15 @@ def find_images_recursive(
         if cancel is not None and cancel.is_set():
             raise InterruptedError("image discovery cancelled")
         dirs[:] = sorted(
-            (name for name in dirs if not name.startswith(".")),
+            (
+                name
+                for name in dirs
+                if not name.startswith(".")
+                and (
+                    skip_dir is None
+                    or not skip_dir(Path(root) / name)
+                )
+            ),
             key=natural_key,
         )
         for name in files:

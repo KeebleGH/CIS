@@ -21,6 +21,9 @@ import shutil
 import threading
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Sequence
+
+from .core import is_within, resolve_path
 
 try:  # numpy is optional so cache paths/stats work without the ML runtime
     import numpy as np
@@ -279,6 +282,82 @@ class EmbeddingCache:
                     except OSError:
                         pass
             return vector
+
+    def remove_under(
+        self,
+        model_id: str,
+        folders: Sequence[Path],
+        *,
+        included_folders: Sequence[Path] = (),
+        cancel: threading.Event | None = None,
+    ) -> int:
+        """Remove entries whose image lies inside any of *folders*.
+
+        This backs the CLIP folder exclusions: the caller passes the excluded
+        roots and, when it also has inclusion overrides, those are kept even
+        when they sit inside an excluded root.  Malformed sidecars cannot
+        name their image, so they are removed with their sibling vector and
+        count as one removed entry.  Sidecars that cannot be read at all are
+        left for :meth:`prune`.  Returns the number of entries removed.
+        """
+
+        blocked = [resolve_path(Path(folder)) for folder in folders]
+        if not blocked:
+            return 0
+        included = [
+            resolve_path(Path(folder)) for folder in included_folders
+        ]
+
+        with self._lock:
+            directory = self.root / self._validate_model_id(model_id)
+            if not directory.is_dir():
+                return 0
+            try:
+                sidecars = list(directory.glob("*.json"))
+            except OSError:
+                return 0
+
+            removed = 0
+            for sidecar in sidecars:
+                if cancel is not None and cancel.is_set():
+                    break
+                if sidecar.is_dir() and not sidecar.is_symlink():
+                    continue
+                try:
+                    text = sidecar.read_text(encoding="utf-8")
+                except OSError:
+                    # A transient read failure is not proof of malformed
+                    # data; leave the entry for prune() to judge later.
+                    continue
+                except UnicodeError:
+                    text = None
+                if text is None:
+                    metadata = None
+                else:
+                    try:
+                        metadata = json.loads(text)
+                    except (TypeError, ValueError, RecursionError):
+                        metadata = None
+                if not isinstance(metadata, dict):
+                    metadata = None
+                recorded = metadata.get("path") if metadata else None
+                if isinstance(recorded, str) and "\0" not in recorded:
+                    image = resolve_path(Path(recorded))
+                    if not any(
+                        is_within(image, root) for root in blocked
+                    ):
+                        continue
+                    if any(
+                        is_within(image, root) for root in included
+                    ):
+                        continue
+                removed_vector = self._unlink_entry(
+                    sidecar.with_suffix(".npy")
+                )
+                removed_sidecar = self._unlink_entry(sidecar)
+                if removed_vector or removed_sidecar:
+                    removed += 1
+            return removed
 
     def prune(self, model_id: str | None = None) -> int:
         """Remove stale entries and return how many were deleted.

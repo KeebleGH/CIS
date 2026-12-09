@@ -5,9 +5,11 @@ model decisions are plain methods.  Building an uninitialised panel lets us
 exercise them without GTK widgets.
 """
 
+import inspect
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
 try:
     import gi
@@ -263,6 +265,13 @@ class SourceTreeHelperTests(unittest.TestCase):
 
         self.assertEqual(opened, [])
 
+    def test_path_bar_wires_crumbs_to_folder_activation(self):
+        source = inspect.getsource(SourceTreePanel.__init__)
+
+        self.assertIn(
+            "on_crumb_activated=self._on_folder_activated", source
+        )
+
     def test_path_entry_resolves_relative_paths_against_home(self):
         panel = self.panel()
         panel.path_entry = FakeEntry(" Art/Unsorted ")
@@ -276,8 +285,9 @@ class SourceTreeHelperTests(unittest.TestCase):
             target.mkdir(parents=True)
             panel._home = home
 
-            SourceTreePanel._on_path_activate(panel, panel.path_entry)
+            accepted = SourceTreePanel._on_path_activate(panel)
 
+        self.assertTrue(accepted)
         self.assertEqual(opened, [target.resolve()])
         self.assertNotIn("error", panel.path_entry.classes)
 
@@ -291,8 +301,9 @@ class SourceTreeHelperTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             panel._home = Path(tmp)
-            SourceTreePanel._on_path_activate(panel, panel.path_entry)
+            accepted = SourceTreePanel._on_path_activate(panel)
 
+        self.assertFalse(accepted)
         self.assertEqual(opened, [])
         self.assertEqual(len(errors), 1)
         self.assertIn("Not a folder", errors[0])
@@ -307,8 +318,9 @@ class SourceTreeHelperTests(unittest.TestCase):
         opened = []
         panel._on_folder_activated = opened.append
 
-        SourceTreePanel._on_path_activate(panel, panel.path_entry)
+        accepted = SourceTreePanel._on_path_activate(panel)
 
+        self.assertFalse(accepted)
         self.assertEqual(opened, [])
         self.assertEqual(errors, ["Folder path can't be empty."])
         self.assertIn("error", panel.path_entry.classes)
@@ -322,12 +334,25 @@ class SourceTreeHelperTests(unittest.TestCase):
         opened = []
         panel._on_folder_activated = opened.append
 
-        SourceTreePanel._on_path_activate(panel, panel.path_entry)
+        accepted = SourceTreePanel._on_path_activate(panel)
 
+        self.assertFalse(accepted)
         self.assertEqual(opened, [])
         self.assertEqual(len(errors), 1)
         self.assertIn("expand", errors[0])
         self.assertIn("error", panel.path_entry.classes)
+
+    def test_set_current_folder_none_clears_the_path_bar(self):
+        panel = self.panel()
+        shown = []
+        revealed = []
+        panel.path_bar = SimpleNamespace(set_path=shown.append)
+        panel.reveal = revealed.append
+
+        SourceTreePanel.set_current_folder(panel, None)
+
+        self.assertEqual(shown, [None])
+        self.assertEqual(revealed, [None])
 
 
 if __name__ == "__main__":
