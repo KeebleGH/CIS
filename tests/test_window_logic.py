@@ -2582,6 +2582,23 @@ class DestinationBreadcrumbTests(unittest.TestCase):
         self.assertTrue(accepted)
         self.assertEqual(calls, [(path, True)])
 
+    def test_failed_crumb_activation_clears_the_hidden_error(self):
+        window = MainWindow.__new__(MainWindow)
+        window._apply_dest_root = (
+            lambda _path, from_user: False
+        )
+        cleared = []
+        window.dest_breadcrumb = SimpleNamespace(
+            clear_error=lambda: cleared.append(True)
+        )
+
+        accepted = MainWindow._on_dest_crumb_activated(
+            window, Path("/gone")
+        )
+
+        self.assertFalse(accepted)
+        self.assertEqual(cleared, [True])
+
     def test_sidebar_wires_crumbs_to_the_user_destination_callback(self):
         source = inspect.getsource(MainWindow._build_sidebar)
 

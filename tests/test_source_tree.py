@@ -5,6 +5,7 @@ model decisions are plain methods.  Building an uninitialised panel lets us
 exercise them without GTK widgets.
 """
 
+import inspect
 import tempfile
 import unittest
 from pathlib import Path
@@ -224,6 +225,13 @@ class SourceTreeHelperTests(unittest.TestCase):
         )
 
         self.assertEqual(opened, [])
+
+    def test_path_bar_wires_crumbs_to_folder_activation(self):
+        source = inspect.getsource(SourceTreePanel.__init__)
+
+        self.assertIn(
+            "on_crumb_activated=self._on_folder_activated", source
+        )
 
     def test_path_entry_resolves_relative_paths_against_home(self):
         panel = self.panel()

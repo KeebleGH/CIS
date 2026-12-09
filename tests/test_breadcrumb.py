@@ -93,6 +93,7 @@ class FakeEntry:
         self.position = None
         self.classes = set()
         self.focus_count = 0
+        self.before_grab = None
         self.selection = None
 
     def set_text(self, text):
@@ -106,6 +107,8 @@ class FakeEntry:
 
     def grab_focus(self):
         self.focus_count += 1
+        if self.before_grab is not None:
+            self.before_grab()
 
     def select_region(self, start, end):
         self.selection = (start, end)
@@ -150,6 +153,44 @@ class BeginEditTests(unittest.TestCase):
         self.assertEqual(entry.selection, (0, -1))
         self.assertEqual(entry.focus_count, 1)
         self.assertEqual(stack.name, "edit")
+
+    def test_entering_edit_resets_the_focus_guard_before_focusing(self):
+        entry = FakeEntry("")
+        stack = FakeStack("crumbs")
+        bar = SimpleNamespace(
+            entry=entry,
+            _stack=stack,
+            _path=Path("/tmp/Art"),
+            _edit_focus_held=True,
+        )
+        held_at_focus = []
+        entry.before_grab = lambda: held_at_focus.append(
+            bar._edit_focus_held
+        )
+
+        BreadcrumbBar.begin_edit(bar)
+
+        self.assertEqual(held_at_focus, [False])
+        self.assertFalse(bar._edit_focus_held)
+
+    def test_cancel_edit_restores_the_shown_path_and_crumbs(self):
+        entry = FakeEntry("/typed/but/not/submitted")
+        stack = FakeStack("edit")
+        bar = SimpleNamespace(
+            entry=entry,
+            _stack=stack,
+            _path=Path("/tmp/Art"),
+            _show_crumbs=lambda: stack.set_visible_child_name(
+                "crumbs"
+            ),
+            _schedule_relayout=lambda: None,
+        )
+
+        BreadcrumbBar.cancel_edit(bar)
+
+        self.assertEqual(entry.text, "/tmp/Art")
+        self.assertEqual(entry.position, -1)
+        self.assertEqual(stack.name, "crumbs")
 
 
 @unittest.skipIf(BreadcrumbBar is None, "GTK is not available")
@@ -205,6 +246,52 @@ class EditFocusTests(unittest.TestCase):
 
         self.assertEqual(cancelled, [])
         self.assertFalse(bar._edit_focus_held)
+
+
+@unittest.skipIf(BreadcrumbBar is None, "GTK is not available")
+class ErrorStateTests(unittest.TestCase):
+    def test_showing_crumbs_clears_the_edit_error(self):
+        entry = FakeEntry()
+        entry.classes.add("error")
+        stack = FakeStack("edit")
+        bar = SimpleNamespace(entry=entry, _stack=stack)
+        bar.clear_error = lambda: BreadcrumbBar.clear_error(bar)
+
+        BreadcrumbBar._show_crumbs(bar)
+
+        self.assertNotIn("error", entry.classes)
+        self.assertEqual(stack.name, "crumbs")
+
+
+@unittest.skipIf(BreadcrumbBar is None, "GTK is not available")
+class MenuActivationTests(unittest.TestCase):
+    def test_menu_activation_routes_the_path_to_the_callback(self):
+        activated = []
+        bar = SimpleNamespace(_on_crumb_activated=activated.append)
+        parameter = SimpleNamespace(
+            get_string=lambda: "/tmp/Art"
+        )
+
+        BreadcrumbBar._on_menu_activate(bar, None, parameter)
+
+        self.assertEqual(activated, [Path("/tmp/Art")])
+
+    def test_malformed_menu_parameters_are_ignored(self):
+        for parameter in (
+            None,
+            SimpleNamespace(get_string=lambda: object()),
+        ):
+            with self.subTest(parameter=parameter):
+                activated = []
+                bar = SimpleNamespace(
+                    _on_crumb_activated=activated.append
+                )
+
+                BreadcrumbBar._on_menu_activate(
+                    bar, None, parameter
+                )
+
+                self.assertEqual(activated, [])
 
 
 @unittest.skipIf(BreadcrumbBar is None, "GTK is not available")

@@ -89,7 +89,7 @@ class BreadcrumbBar(Gtk.Box):
     def __init__(
         self,
         *,
-        on_crumb_activated: Callable[[Path], None],
+        on_crumb_activated: Callable[[Path], bool | None],
         on_submit: Callable[[], bool],
         placeholder: str = "",
         edit_tooltip: str = "Edit path",
@@ -207,10 +207,14 @@ class BreadcrumbBar(Gtk.Box):
             self._segments = split_path(self._path)
             self.entry.set_text(str(self._path))
         self.entry.set_position(-1)
-        self.entry.remove_css_class("error")
         self._rebuild_crumbs()
         self._show_crumbs()
         self._schedule_relayout()
+
+    def clear_error(self) -> None:
+        """Remove the error highlight from the edit entry."""
+
+        self.entry.remove_css_class("error")
 
     def begin_edit(self) -> None:
         """Switch to the text entry and focus it.
@@ -237,7 +241,6 @@ class BreadcrumbBar(Gtk.Box):
         text = "" if self._path is None else str(self._path)
         self.entry.set_text(text)
         self.entry.set_position(-1)
-        self.entry.remove_css_class("error")
         self._show_crumbs()
         self._schedule_relayout()
 
@@ -436,6 +439,7 @@ class BreadcrumbBar(Gtk.Box):
         return False
 
     def _show_crumbs(self) -> None:
+        self.clear_error()
         self._stack.set_visible_child_name("crumbs")
 
     @staticmethod
@@ -457,6 +461,10 @@ class BreadcrumbBar(Gtk.Box):
         if self._tick_id:
             self.remove_tick_callback(self._tick_id)
             self._tick_id = 0
+        # Widths were measured under the old style/scale, so remeasure on
+        # the next map.  _hidden_count is intentionally kept: visibility
+        # flags survive a map/unmap cycle and _rebuild_crumbs() resets the
+        # counter on path changes, so _set_hidden()'s equality check holds.
         self._last_width = -1
         self._widths = []
         self._ellipsis_width = 0.0
@@ -464,9 +472,10 @@ class BreadcrumbBar(Gtk.Box):
     def _on_tick(
         self, _widget: Gtk.Widget, _clock: Gdk.FrameClock
     ) -> bool:
-        if self._stack.get_visible_child_name() == "crumbs":
-            width = self._crumbs_box.get_width()
-            if width > 0 and width != self._last_width:
-                self._last_width = width
-                self._relayout(width)
+        if self._stack.get_visible_child_name() != "crumbs":
+            return GLib.SOURCE_CONTINUE
+        width = self._crumbs_box.get_width()
+        if width > 0 and width != self._last_width:
+            self._last_width = width
+            self._relayout(width)
         return GLib.SOURCE_CONTINUE

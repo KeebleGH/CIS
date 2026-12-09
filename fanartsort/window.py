@@ -1748,7 +1748,12 @@ class MainWindow(Adw.ApplicationWindow):
     def _on_dest_crumb_activated(self, path: Path) -> bool:
         """Re-root the destination tree from a clicked breadcrumb."""
 
-        return self._apply_dest_root(path, from_user=True)
+        accepted = self._apply_dest_root(path, from_user=True)
+        if not accepted:
+            # A deleted crumb shows only a toast; do not leave the hidden
+            # edit entry carrying an error highlight into crumbs mode.
+            self.dest_breadcrumb.clear_error()
+        return accepted
 
     def _apply_dest_root(self, path: Path, from_user: bool) -> bool:
         path = path.expanduser()
