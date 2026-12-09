@@ -127,10 +127,9 @@ class BreadcrumbBar(Gtk.Box):
         self._crumbs_box.set_overflow(Gtk.Overflow.HIDDEN)
 
         self._ellipsis = Gtk.MenuButton()
-        self._ellipsis.set_label("...")
+        self._ellipsis.set_child(Gtk.Label(label="..."))
         self._ellipsis.add_css_class("flat")
         self._ellipsis.add_css_class("crumb")
-        self._ellipsis.set_always_show_arrow(False)
         self._ellipsis.set_tooltip_text("Show hidden parent folders")
         self._set_accessible_label(
             self._ellipsis, "Show hidden parent folders"
