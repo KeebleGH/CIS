@@ -10,6 +10,7 @@ from fanartsort.core import (
     find_images,
     find_images_recursive,
     has_visible_subfolder,
+    is_within,
     matches_query,
     move_image,
     natural_key,
@@ -97,6 +98,33 @@ class FindImagesRecursiveTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             with self.assertRaises(OSError):
                 find_images_recursive(Path(tmp) / "nope")
+
+    def test_skip_dir_prunes_the_whole_subtree(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "a.jpg").write_bytes(b"a")
+            keep = root / "keep"
+            keep.mkdir()
+            (keep / "b.jpg").write_bytes(b"b")
+            skipped = root / "skip"
+            nested = skipped / "nested"
+            nested.mkdir(parents=True)
+            (skipped / "c.jpg").write_bytes(b"c")
+            (nested / "d.jpg").write_bytes(b"d")
+            visited = []
+
+            def skip_dir(path):
+                visited.append(path)
+                return path.name == "skip"
+
+            found = find_images_recursive(root, skip_dir=skip_dir)
+
+            self.assertEqual(
+                [path.relative_to(root).as_posix() for path in found],
+                ["a.jpg", "keep/b.jpg"],
+            )
+            self.assertIn(root / "skip", visited)
+            self.assertNotIn(root / "skip" / "nested", visited)
 
     def test_cancel_aborts_the_walk(self):
         import threading
@@ -359,6 +387,48 @@ class ResolvePathTests(unittest.TestCase):
             Path, "resolve", side_effect=ValueError("embedded null")
         ):
             self.assertEqual(resolve_path(path), path)
+
+
+class IsWithinTests(unittest.TestCase):
+    def test_root_and_descendants_are_within(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "photos"
+            nested = root / "trip" / "day1"
+            nested.mkdir(parents=True)
+
+            self.assertTrue(is_within(root, root))
+            self.assertTrue(is_within(nested, root))
+            self.assertTrue(is_within(root / "trip", root))
+
+    def test_siblings_and_ancestors_are_not_within(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "photos"
+            root.mkdir()
+            sibling = Path(tmp) / "videos"
+            sibling.mkdir()
+
+            self.assertFalse(is_within(sibling, root))
+            self.assertFalse(is_within(root.parent, root))
+            self.assertFalse(is_within(root / ".." / "videos", root))
+
+    def test_symlinks_are_resolved_before_comparing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "photos"
+            real = root / "real"
+            real.mkdir(parents=True)
+            link = Path(tmp) / "shortcut"
+            link.symlink_to(real, target_is_directory=True)
+
+            self.assertTrue(is_within(link / "image.jpg", root))
+            self.assertTrue(is_within(link, real))
+
+    def test_unresolvable_paths_still_compare_lexically(self):
+        path = Path("/some/unavailable/image.jpg")
+        root = Path("/some/unavailable")
+
+        with mock.patch.object(Path, "resolve", side_effect=OSError("gone")):
+            self.assertTrue(is_within(path, root))
+            self.assertFalse(is_within(root, path))
 
 
 class ResolvePathInputTests(unittest.TestCase):

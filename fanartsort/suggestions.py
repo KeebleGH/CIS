@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Callable, Sequence
 
 from . import ml_env
-from .core import resolve_path
+from .core import is_within, resolve_path
 from .model_catalog import ModelSpec, default_embedder, human_size
 from .model_store import DownloadCancelled, DownloadProgress, ModelStore
 
@@ -125,6 +125,8 @@ class _ScanRequest:
     upcoming: tuple[Path, ...]
     folders: tuple[Path, ...]
     recursive: bool
+    blocked_folders: tuple[Path, ...] = ()
+    included_folders: tuple[Path, ...] = ()
 
 
 def _create_embedder(model_dir: Path, spec: ModelSpec) -> object:
@@ -225,6 +227,8 @@ class SuggestionController:
         upcoming: Sequence[Path] = (),
         folders: Sequence[Path],
         recursive: bool = True,
+        blocked_folders: Sequence[Path] = (),
+        included_folders: Sequence[Path] = (),
     ) -> bool:
         """Request suggestions for *query*.
 
@@ -233,9 +237,10 @@ class SuggestionController:
         scan that is still running.  Suggestions always come from the given
         destination *folders* (recursively when *recursive* is true); folders
         elsewhere, including other entries in the embedding cache, are never
-        suggested.  Returns ``False`` when the controller is closed or
-        destructive maintenance is active; in that case the request is
-        ignored rather than allowed to start a scan.
+        suggested.  *blocked_folders* are skipped unless an entry in
+        *included_folders* re-enables them.  Returns ``False`` when the
+        controller is closed or destructive maintenance is active; in that
+        case the request is ignored rather than allowed to start a scan.
         """
 
         request = _ScanRequest(
@@ -243,6 +248,12 @@ class SuggestionController:
             upcoming=tuple(Path(path) for path in upcoming),
             folders=tuple(Path(folder) for folder in folders),
             recursive=bool(recursive),
+            blocked_folders=tuple(
+                Path(folder) for folder in blocked_folders
+            ),
+            included_folders=tuple(
+                Path(folder) for folder in included_folders
+            ),
         )
         with self._lock:
             if self._closed or self._maintenance:
@@ -533,6 +544,52 @@ class SuggestionController:
         """Remove stale cache entries and return how many disappeared."""
 
         return self._cache_or_default().prune(self._spec.id)
+
+    def remove_blocked_folders(
+        self,
+        blocked_folders: Sequence[Path],
+        *,
+        included_folders: Sequence[Path] = (),
+    ) -> int:
+        """Delete cached embeddings inside *blocked_folders*.
+
+        *included_folders* keeps an override subtree that sits inside an
+        exclusion.  The current scan is cancelled and waited for first so it
+        cannot write a blocked embedding back after the purge.  Only the
+        installed model's cache is touched; the catalog currently provides a
+        single model.  Returns the number of removed entries; caches without
+        the bounded-removal API are left untouched so older fakes and caches
+        keep working.
+        """
+
+        folders = [Path(folder) for folder in blocked_folders]
+        if not folders:
+            return 0
+        with self._lock:
+            if self._closed or self._maintenance:
+                return 0
+            self._maintenance = True
+            self._request = None
+            self._active_request = None
+            self._scan_token += 1
+            engine = self._engine
+        try:
+            cache = self._cache_or_default()
+            self._stop_scan(engine)
+            remove = getattr(cache, "remove_under", None)
+            if not callable(remove):
+                return 0
+            included = [Path(folder) for folder in included_folders]
+            if included:
+                removed = remove(
+                    self._spec.id, folders, included_folders=included
+                )
+            else:
+                removed = remove(self._spec.id, folders)
+            return int(removed or 0)
+        finally:
+            with self._lock:
+                self._maintenance = False
 
     def relocate_cached_image(
         self, source: Path, destination: Path
@@ -989,6 +1046,8 @@ class SuggestionController:
                     upcoming=request.upcoming,
                     folders=request.folders,
                     recursive=request.recursive,
+                    blocked_folders=request.blocked_folders,
+                    included_folders=request.included_folders,
                 )
                 self._active_request = request
         except Exception as exc:  # noqa: BLE001 - surfaced as a UI state
@@ -1016,6 +1075,12 @@ class SuggestionController:
         allowed_roots = [
             resolve_path(folder) for folder in request.folders
         ]
+        blocked_roots = [
+            resolve_path(folder) for folder in request.blocked_folders
+        ]
+        included_roots = [
+            resolve_path(folder) for folder in request.included_folders
+        ]
         for match in raw_matches:
             match_folder = getattr(match, "folder", None)
             if match_folder is None:
@@ -1028,7 +1093,7 @@ class SuggestionController:
             if folder == query_path:
                 return False
             # The source folder and its whole subtree.
-            if folder == source or source in folder.parents:
+            if is_within(folder, source):
                 return False
             # Every ancestor of the source folder.
             if folder in source.parents:
@@ -1036,8 +1101,15 @@ class SuggestionController:
             # Only the requested destination trees are eligible.  A folder
             # from elsewhere in the embedding cache must never be suggested.
             if not any(
-                folder == root or root in folder.parents
-                for root in allowed_roots
+                is_within(folder, root) for root in allowed_roots
+            ):
+                return False
+            # User exclusions apply unless an inclusion override re-enables
+            # the folder (or one of its ancestors).
+            if any(
+                is_within(folder, root) for root in blocked_roots
+            ) and not any(
+                is_within(folder, root) for root in included_roots
             ):
                 return False
         return True
