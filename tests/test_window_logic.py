@@ -1487,7 +1487,7 @@ class ClipFolderFilterTests(unittest.TestCase):
         rows = window._clip_folder_filters_group.children
         self.assertEqual(
             [row.title for row in rows],
-            ["photos", "other", "good", "nested", "Exclude folder…"],
+            ["Exclude folder…", "photos", "other", "good", "nested"],
         )
         nested_rows = [row for row in rows if row.title == "nested"]
         self.assertEqual(len(nested_rows), 1)
@@ -1520,7 +1520,7 @@ class ClipFolderFilterTests(unittest.TestCase):
         first_rows = list(window._clip_folder_filters_group.children)
         self.assertEqual(
             [row.title for row in first_rows],
-            ["photos", "good", "Exclude folder…"],
+            ["Exclude folder…", "photos", "good"],
         )
         self.assertEqual(
             window._clip_folder_filters_row.subtitle,
@@ -1534,7 +1534,7 @@ class ClipFolderFilterTests(unittest.TestCase):
         rows = window._clip_folder_filters_group.children
         self.assertEqual(
             [row.title for row in rows],
-            ["photos", "Exclude folder…"],
+            ["Exclude folder…", "photos"],
         )
         for row in first_rows:
             self.assertNotIn(row, rows)
@@ -1548,9 +1548,9 @@ class ClipFolderFilterTests(unittest.TestCase):
         rows = window._clip_folder_filters_group.children
         self.assertEqual(
             [row.title for row in rows],
-            ["No folders excluded", "Exclude folder…"],
+            ["Exclude folder…", "No folders excluded"],
         )
-        empty = rows[0]
+        empty = rows[1]
         self.assertFalse(empty.activatable)
         self.assertIn("dim-label", empty.css_classes)
         self.assertEqual(
@@ -1564,7 +1564,7 @@ class ClipFolderFilterTests(unittest.TestCase):
                 row.title
                 for row in window._clip_folder_filters_group.children
             ],
-            ["No folders excluded", "Exclude folder…"],
+            ["Exclude folder…", "No folders excluded"],
         )
 
     def test_except_button_is_wired_to_the_exception_chooser(self):

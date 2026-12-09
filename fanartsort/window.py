@@ -681,6 +681,15 @@ class MainWindow(Adw.ApplicationWindow):
 
         rows = []
         action_rows = []
+        add_row = self._make_clip_action_row(
+            "Exclude folder…",
+            "Block a destination folder from CLIP scanning and suggestions.",
+            lambda: self._choose_clip_filter_folder("exclude"),
+        )
+        action_rows.append(add_row)
+        rows.append(add_row)
+        group.add(add_row)
+
         if not excluded:
             empty = Adw.ActionRow(title="No folders excluded")
             empty.set_activatable(False)
@@ -757,15 +766,6 @@ class MainWindow(Adw.ApplicationWindow):
                 action_rows.append(child_row)
                 rows.append(child_row)
                 group.add(child_row)
-
-        add_row = self._make_clip_action_row(
-            "Exclude folder…",
-            "Block a destination folder from CLIP scanning and suggestions.",
-            lambda: self._choose_clip_filter_folder("exclude"),
-        )
-        action_rows.append(add_row)
-        rows.append(add_row)
-        group.add(add_row)
 
         self._clip_folder_filter_rows = rows
         self._clip_folder_filter_rows_group = group
