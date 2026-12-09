@@ -92,9 +92,24 @@ def resolve_path_input(text: str, base: Path) -> Path:
 def has_visible_subfolder(folder: Path) -> bool:
     """True when *folder* directly contains a non-hidden subdirectory.
 
-    The scan stops at the first match.  Unreadable or missing folders return
-    ``False`` instead of raising, which keeps the folder tree usable.
+    A symlink that resolves back to *folder* does not count: expanding it
+    would only show the same listing again.  The scan stops at the first
+    other match.  Unreadable or missing folders return ``False`` instead of
+    raising, which keeps the folder tree usable.
     """
+
+    try:
+        resolved_folder = folder.resolve()
+    except (OSError, RuntimeError, ValueError):
+        resolved_folder = None
+
+    def resolves_to_folder(entry: Path) -> bool:
+        if resolved_folder is None:
+            return False
+        try:
+            return entry.resolve() == resolved_folder
+        except (OSError, RuntimeError, ValueError):
+            return False
 
     try:
         with os.scandir(folder) as entries:
@@ -102,10 +117,14 @@ def has_visible_subfolder(folder: Path) -> bool:
                 if entry.name.startswith("."):
                     continue
                 try:
-                    if entry.is_dir():
-                        return True
+                    if not entry.is_dir():
+                        continue
                 except OSError:
                     continue
+                path = getattr(entry, "path", None)
+                if path is not None and resolves_to_folder(Path(path)):
+                    continue
+                return True
     except OSError:
         return False
     return False

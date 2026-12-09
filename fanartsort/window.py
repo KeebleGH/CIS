@@ -25,6 +25,7 @@ from .core import (
     undo_move,
     validate_folder_name,
 )
+from .dest_tree import DestTreePanel
 from .model_catalog import human_size
 from .preferences import Settings, load_settings
 from .source_tree import SourceTreePanel
@@ -809,6 +810,11 @@ class MainWindow(Adw.ApplicationWindow):
         self.folder_stack.set_vexpand(True)
         self.folder_stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
 
+        self.dest_tree = DestTreePanel(
+            on_folder_activated=self._move_to
+        )
+        self.folder_stack.add_named(self.dest_tree, "tree")
+
         self.folder_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
         self.folder_box.set_valign(Gtk.Align.START)
 
@@ -866,8 +872,8 @@ class MainWindow(Adw.ApplicationWindow):
 
         hint = Gtk.Label(
             label=(
-                "Click a folder to move the current image, or type a new "
-                "name and press Enter."
+                "Click a folder to expand it; double-click a folder's name "
+                "to move the current image there."
             ),
             xalign=0.0,
             wrap=True,
@@ -876,8 +882,7 @@ class MainWindow(Adw.ApplicationWindow):
         hint.add_css_class("dim-label")
         self.sidebar.append(hint)
 
-        self.folders_count.set_text("0")
-        self._show_dest_empty("Open a folder to choose destinations.")
+        self._show_dest_tree_or_empty()
 
     def _build_suggestions_section(self) -> None:
         header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
@@ -1151,6 +1156,8 @@ class MainWindow(Adw.ApplicationWindow):
         self._cancel_suggestions()
         self.dest_root = path
         self._dest_root_auto = not from_user
+        self._dest_error = None
+        self.dest_tree.set_root(path, excluded=self.folder)
         if self.folder_search.get_text():
             self.folder_search.set_text("")
         self.dest_entry.set_text(str(path))
@@ -1162,8 +1169,9 @@ class MainWindow(Adw.ApplicationWindow):
     def _refresh_dest_folders(self) -> None:
         if self.dest_root is None:
             self._dest_folders = []
-            self.folders_count.set_text("0")
-            self._show_dest_empty("Choose a destination folder above.")
+            self._dest_error = None
+            self.dest_tree.set_root(None, excluded=self.folder)
+            self._show_dest_tree_or_empty()
             return
 
         try:
@@ -1172,24 +1180,28 @@ class MainWindow(Adw.ApplicationWindow):
             )
         except OSError as exc:
             self._dest_folders = []
-            self.folders_count.set_text("0")
             reason = exc.strerror or str(exc)
             self._dest_error = f"Can't read {self.dest_root}:\n{reason}"
-            self._show_dest_empty(self._dest_error)
+            self.dest_tree.set_root(None, excluded=self.folder)
+            self._show_dest_tree_or_empty()
             # Do not leave stale suggestion rows pointing at folders we can
             # no longer read.
             self._restart_suggestions_if_viewing()
             return
 
         self._dest_error = None
-        self._render_dest_folders()
+        self.dest_tree.set_root(self.dest_root, excluded=self.folder)
+        if self.folder_search.get_text().strip():
+            self._render_search_results()
+        else:
+            self._show_dest_tree_or_empty()
         self._restart_suggestions_if_viewing()
 
-    def _render_dest_folders(self) -> None:
-        if self.dest_root is None:
-            self._dest_folders = []
-            self.folders_count.set_text("0")
-            self._show_dest_empty("Choose a destination folder above.")
+    def _render_search_results(self) -> None:
+        """Render filtered destination folders for the active query."""
+
+        query = self.folder_search.get_text().strip()
+        if not query:
             return
 
         child = self.folder_box.get_first_child()
@@ -1198,12 +1210,17 @@ class MainWindow(Adw.ApplicationWindow):
             self.folder_box.remove(child)
             child = next_child
 
+        if self.dest_root is None:
+            self._dest_folders = []
+            self.folders_count.set_text("0")
+            self._show_dest_empty("Open a folder to choose destinations.")
+            return
+
         if self._dest_error is not None:
             self.folders_count.set_text("0")
             self._show_dest_empty(self._dest_error)
             return
 
-        query = self.folder_search.get_text().strip()
         folders = [
             folder
             for folder in self._dest_folders
@@ -1217,10 +1234,9 @@ class MainWindow(Adw.ApplicationWindow):
             self.folder_box.append(self._make_folder_button(folder))
 
         total = len(self._dest_folders)
-        if query and total:
-            self.folders_count.set_text(f"{len(folders)} / {total}")
-        else:
-            self.folders_count.set_text(str(total))
+        self.folders_count.set_text(
+            f"{len(folders)} / {total}" if total else "0"
+        )
 
         if folders or create_name is not None:
             self.folder_stack.set_visible_child_name("list")
@@ -1230,6 +1246,22 @@ class MainWindow(Adw.ApplicationWindow):
             )
         else:
             self._show_dest_empty(f'No folders match "{query}".')
+
+    def _show_dest_tree_or_empty(self) -> None:
+        if self.dest_root is None:
+            self.folders_count.set_text("0")
+            self._show_dest_empty("Open a folder to choose destinations.")
+        elif self._dest_error is not None:
+            self.folders_count.set_text("0")
+            self._show_dest_empty(self._dest_error)
+        else:
+            self.folders_count.set_text(str(len(self._dest_folders)))
+            if not self._dest_folders:
+                self._show_dest_empty(
+                    f"No folders to sort into inside {self.dest_root}."
+                )
+            else:
+                self.folder_stack.set_visible_child_name("tree")
 
     def _show_dest_empty(self, message: str) -> None:
         self.folder_empty.set_text(message)
@@ -1269,7 +1301,10 @@ class MainWindow(Adw.ApplicationWindow):
         return name
 
     def _on_folder_search_changed(self, _entry: Gtk.SearchEntry) -> None:
-        self._render_dest_folders()
+        if self.folder_search.get_text().strip():
+            self._render_search_results()
+        else:
+            self._show_dest_tree_or_empty()
 
     def _on_folder_search_activate(self, _entry: Gtk.SearchEntry) -> None:
         query = self.folder_search.get_text().strip()

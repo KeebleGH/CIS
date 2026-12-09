@@ -15,9 +15,15 @@ try:
     gi.require_version("Gtk", "4.0")
     from gi.repository import Gio
 
-    from fanartsort.source_tree import SourceTreePanel
+    from fanartsort.source_tree import (
+        SourceTreePanel,
+        filter_info,
+        sort_info,
+    )
 except (ImportError, ValueError):  # pragma: no cover - GTK is optional
     SourceTreePanel = None  # type: ignore[assignment]
+    filter_info = None  # type: ignore[assignment]
+    sort_info = None  # type: ignore[assignment]
 
 
 def file_info(name, *, is_dir=True, hidden=False):
@@ -78,45 +84,29 @@ class FakeRow:
 
 class FakeContent:
     def __init__(self, row):
-        self._source_row = row
+        self._folder_row = row
 
 
 @unittest.skipIf(SourceTreePanel is None, "GTK is not available")
 class SourceTreeHelperTests(unittest.TestCase):
     def panel(self):
-        return SourceTreePanel.__new__(SourceTreePanel)
+        panel = SourceTreePanel.__new__(SourceTreePanel)
+        panel._toggle_on_single_click = False
+        return panel
 
     def test_filter_keeps_only_visible_directories(self):
-        panel = self.panel()
-
-        self.assertTrue(
-            SourceTreePanel._filter_info(panel, file_info("Art"))
-        )
-        self.assertFalse(
-            SourceTreePanel._filter_info(panel, file_info(".hidden"))
-        )
-        self.assertFalse(
-            SourceTreePanel._filter_info(
-                panel, file_info("notes.txt", is_dir=False)
-            )
-        )
-        self.assertFalse(SourceTreePanel._filter_info(panel, object()))
+        self.assertTrue(filter_info(file_info("Art")))
+        self.assertFalse(filter_info(file_info(".hidden")))
+        self.assertFalse(filter_info(file_info("notes.txt", is_dir=False)))
+        self.assertFalse(filter_info(object()))
 
     def test_sort_uses_natural_order(self):
-        panel = self.panel()
         first = file_info("chapter 2")
         second = file_info("chapter 10")
 
-        self.assertLess(
-            SourceTreePanel._sort_info(panel, first, second), 0
-        )
-        self.assertGreater(
-            SourceTreePanel._sort_info(panel, second, first), 0
-        )
-        self.assertEqual(
-            SourceTreePanel._sort_info(panel, first, file_info("chapter 2")),
-            0,
-        )
+        self.assertLess(sort_info(first, second), 0)
+        self.assertGreater(sort_info(second, first), 0)
+        self.assertEqual(sort_info(first, file_info("chapter 2")), 0)
 
     def test_child_lookup_accepts_raw_file_info_items(self):
         panel = self.panel()
@@ -197,6 +187,26 @@ class SourceTreeHelperTests(unittest.TestCase):
 
             SourceTreePanel._on_content_clicked(
                 panel, None, 1, 0.0, 0.0, content
+            )
+
+        self.assertEqual(opened, [folder])
+
+    def test_click_activates_for_any_press_count(self):
+        panel = self.panel()
+        opened = []
+        panel._on_folder_activated = opened.append
+
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp) / "Art"
+            folder.mkdir()
+            info = file_info("Art")
+            info.set_attribute_object(
+                "standard::file", Gio.File.new_for_path(str(folder))
+            )
+            content = FakeContent(FakeRow(info))
+
+            SourceTreePanel._on_content_clicked(
+                panel, None, 2, 0.0, 0.0, content
             )
 
         self.assertEqual(opened, [folder])
