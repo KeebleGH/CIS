@@ -483,6 +483,19 @@ class HasVisibleSubfolderTests(unittest.TestCase):
             (root / ".hidden").mkdir()
             self.assertFalse(has_visible_subfolder(root))
 
+    def test_ignores_a_self_referential_symlink(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "Self").symlink_to(root, target_is_directory=True)
+            self.assertFalse(has_visible_subfolder(root))
+
+    def test_counts_a_real_folder_next_to_a_self_link(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "Art").mkdir()
+            (root / "Self").symlink_to(root, target_is_directory=True)
+            self.assertTrue(has_visible_subfolder(root))
+
     def test_false_for_missing_or_non_folder_paths(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

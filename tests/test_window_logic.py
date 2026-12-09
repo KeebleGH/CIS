@@ -539,6 +539,12 @@ class SuggestionUpdateFilterTests(unittest.TestCase):
         window.folder_stack = SimpleNamespace(
             set_visible_child_name=lambda name: shown.append(("stack", name))
         )
+        tree_calls = []
+        window.dest_tree = SimpleNamespace(
+            set_root=lambda root, excluded: tree_calls.append(
+                (root, excluded)
+            )
+        )
         restarted = []
         window._restart_suggestions_if_viewing = (
             lambda: restarted.append(True)
@@ -553,6 +559,7 @@ class SuggestionUpdateFilterTests(unittest.TestCase):
 
         self.assertEqual(window._dest_folders, [])
         self.assertEqual(restarted, [True])
+        self.assertEqual(tree_calls, [(None, self.query.parent)])
         self.assertIn(("count", "0"), shown)
         self.assertIn(("stack", "empty"), shown)
         self.assertTrue(
@@ -2093,7 +2100,12 @@ class RefreshFilesTests(unittest.TestCase):
         window.folders_count = SimpleNamespace(
             set_text=lambda _text: None
         )
-        window._render_dest_folders = lambda: None
+        window.folder_stack = SimpleNamespace(
+            set_visible_child_name=lambda _name: None
+        )
+        window.dest_tree = SimpleNamespace(
+            set_root=lambda _root, excluded: None
+        )
         window._show_dest_empty = lambda _message: None
         window._restart_suggestions_if_viewing = lambda: None
         window._show_current = lambda: self.shown.append(
@@ -2221,6 +2233,295 @@ class RefreshFilesTests(unittest.TestCase):
 
 
 @unittest.skipIf(MainWindow is None, "GTK/libadwaita is not available")
+class FolderTreeContractTests(unittest.TestCase):
+    class FakeChild:
+        def __init__(self, value):
+            self.value = value
+            self.next = None
+
+        def get_next_sibling(self):
+            return self.next
+
+    class FakeBox:
+        def __init__(self):
+            self.children = []
+
+        def values(self):
+            return [child.value for child in self.children]
+
+        def get_first_child(self):
+            return self.children[0] if self.children else None
+
+        def remove(self, child):
+            index = self.children.index(child)
+            self.children.pop(index)
+            if index > 0:
+                self.children[index - 1].next = (
+                    self.children[index]
+                    if index < len(self.children)
+                    else None
+                )
+
+        def append(self, value):
+            child = FolderTreeContractTests.FakeChild(value)
+            if self.children:
+                self.children[-1].next = child
+            self.children.append(child)
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.dest = self.root / "dest"
+        self.source = self.dest / "Unsorted"
+        self.dest.mkdir()
+        self.source.mkdir()
+        self.search_text = ""
+        self.tree_calls = []
+        self.stack_calls = []
+        self.counts = []
+        self.empty_texts = []
+
+    def make_window(self, *, search=""):
+        self.search_text = search
+        window = MainWindow.__new__(MainWindow)
+        window.dest_root = self.dest
+        window.folder = self.source
+        window._dest_folders = []
+        window._dest_error = None
+        window.folder_search = SimpleNamespace(
+            get_text=lambda: self.search_text
+        )
+        window.folders_count = SimpleNamespace(
+            set_text=self.counts.append
+        )
+        window.folder_stack = SimpleNamespace(
+            set_visible_child_name=self.stack_calls.append
+        )
+        window.folder_empty = SimpleNamespace(
+            set_text=self.empty_texts.append
+        )
+        window.folder_box = self.FakeBox()
+        window.dest_tree = SimpleNamespace(
+            set_root=lambda root, excluded: self.tree_calls.append(
+                (root, excluded)
+            )
+        )
+        window._restart_suggestions_if_viewing = lambda: None
+        window._make_folder_button = lambda folder: ("folder", folder)
+        window._make_create_button = lambda name: ("create", name)
+        return window
+
+    def test_empty_query_shows_the_destination_tree(self):
+        window = self.make_window()
+        art = self.dest / "Art"
+        art.mkdir()
+
+        MainWindow._refresh_dest_folders(window)
+
+        self.assertEqual(window._dest_folders, [art])
+        self.assertEqual(self.tree_calls[-1], (self.dest, self.source))
+        self.assertEqual(self.stack_calls[-1], "tree")
+        self.assertEqual(self.counts[-1], "1")
+        self.assertEqual(window.folder_box.values(), [])
+
+    def test_search_query_renders_only_matching_folders(self):
+        art = self.dest / "Art"
+        other = self.dest / "Other"
+        art.mkdir()
+        other.mkdir()
+        window = self.make_window(search="art")
+        window._dest_folders = [art, other]
+
+        MainWindow._render_search_results(window)
+
+        self.assertEqual(window.folder_box.values(), [("folder", art)])
+        self.assertEqual(self.stack_calls[-1], "list")
+        self.assertEqual(self.counts[-1], "1 / 2")
+
+    def test_refresh_with_a_query_uses_the_search_page(self):
+        art = self.dest / "Art"
+        art.mkdir()
+        window = self.make_window(search="art")
+
+        MainWindow._refresh_dest_folders(window)
+
+        self.assertEqual(self.tree_calls[-1], (self.dest, self.source))
+        self.assertEqual(window.folder_box.values(), [("folder", art)])
+        self.assertEqual(self.stack_calls[-1], "list")
+        self.assertEqual(self.counts[-1], "1 / 1")
+
+    def test_search_without_matches_offers_to_create_the_folder(self):
+        window = self.make_window(search="New folder")
+        window._dest_folders = []
+
+        MainWindow._render_search_results(window)
+
+        self.assertEqual(
+            window.folder_box.values(), [("create", "New folder")]
+        )
+        self.assertEqual(self.stack_calls[-1], "list")
+        self.assertEqual(self.counts[-1], "0")
+
+    def test_invalid_search_without_matches_shows_the_empty_page(self):
+        window = self.make_window(search=".hidden")
+        window._dest_folders = [self.dest / "Art"]
+
+        MainWindow._render_search_results(window)
+
+        self.assertEqual(window.folder_box.values(), [])
+        self.assertEqual(self.stack_calls[-1], "empty")
+        self.assertIn("No folders match", self.empty_texts[-1])
+
+    def test_clearing_the_query_returns_to_the_tree(self):
+        art = self.dest / "Art"
+        art.mkdir()
+        window = self.make_window(search="art")
+        window._dest_folders = [art]
+        MainWindow._render_search_results(window)
+        self.assertEqual(self.counts[-1], "1 / 1")
+
+        self.search_text = ""
+        MainWindow._on_folder_search_changed(window, None)
+
+        self.assertEqual(self.stack_calls[-1], "tree")
+        self.assertEqual(self.counts[-1], "1")
+
+    def test_rerendering_replaces_previous_search_rows(self):
+        art = self.dest / "Art"
+        other = self.dest / "Other"
+        art.mkdir()
+        other.mkdir()
+        window = self.make_window(search="art")
+        window._dest_folders = [art, other]
+
+        MainWindow._render_search_results(window)
+        self.assertEqual(window.folder_box.values(), [("folder", art)])
+
+        self.search_text = "other"
+        MainWindow._render_search_results(window)
+
+        self.assertEqual(window.folder_box.values(), [("folder", other)])
+
+    def test_search_with_a_destination_error_shows_the_error_page(self):
+        window = self.make_window(search="art")
+        window._dest_folders = [self.dest / "Art"]
+        window._dest_error = "Can't read the destination."
+
+        MainWindow._render_search_results(window)
+
+        self.assertEqual(window.folder_box.values(), [])
+        self.assertEqual(self.stack_calls[-1], "empty")
+        self.assertEqual(
+            self.empty_texts[-1], "Can't read the destination."
+        )
+        self.assertEqual(self.counts[-1], "0")
+
+    def test_create_and_move_resets_the_count_after_clearing_the_search(self):
+        image = self.source / "pic.jpg"
+        image.write_bytes(b"image")
+        window = self.make_window(search="New")
+        window.images = [image]
+        moved = []
+        window._move_to = moved.append
+
+        def set_text(value):
+            self.search_text = value
+            if not value:
+                MainWindow._on_folder_search_changed(window, None)
+
+        window.folder_search = SimpleNamespace(
+            get_text=lambda: self.search_text,
+            set_text=set_text,
+        )
+
+        MainWindow._create_and_move(window, "New")
+
+        created = self.dest / "New"
+        self.assertEqual(moved, [created])
+        self.assertEqual(self.counts[-1], "1")
+        self.assertEqual(self.stack_calls[-1], "tree")
+
+    def test_refresh_without_a_query_does_not_render_search_rows(self):
+        art = self.dest / "Art"
+        art.mkdir()
+        window = self.make_window()
+
+        MainWindow._refresh_dest_folders(window)
+
+        self.assertEqual(window.folder_box.values(), [])
+        self.assertEqual(self.stack_calls[-1], "tree")
+
+    def test_refresh_without_a_query_and_no_folders_shows_the_message(self):
+        window = self.make_window()
+
+        MainWindow._refresh_dest_folders(window)
+
+        self.assertEqual(window._dest_folders, [])
+        self.assertEqual(self.counts[-1], "0")
+        self.assertEqual(self.stack_calls[-1], "empty")
+        self.assertIn(
+            f"No folders to sort into inside {self.dest}",
+            self.empty_texts[-1],
+        )
+
+    def test_refresh_without_a_destination_shows_the_placeholder(self):
+        window = self.make_window()
+        window.dest_root = None
+
+        MainWindow._refresh_dest_folders(window)
+
+        self.assertEqual(self.tree_calls[-1], (None, self.source))
+        self.assertEqual(self.stack_calls[-1], "empty")
+        self.assertIn(
+            "Open a folder to choose destinations.", self.empty_texts
+        )
+
+    def test_apply_dest_root_updates_the_tree(self):
+        window = MainWindow.__new__(MainWindow)
+        window.dest_root = None
+        window.folder = self.source
+        window._dest_root_auto = True
+        window.folder_search = SimpleNamespace(get_text=lambda: "")
+        window.dest_entry = SimpleNamespace(
+            set_text=lambda _text: None,
+            set_position=lambda _position: None,
+            remove_css_class=lambda _name: None,
+        )
+        window._cancel_suggestions = lambda: None
+        window._refresh_dest_folders = lambda: None
+        window.dest_tree = SimpleNamespace(
+            set_root=lambda root, excluded: self.tree_calls.append(
+                (root, excluded)
+            )
+        )
+
+        self.assertTrue(
+            MainWindow._apply_dest_root(
+                window, self.dest, from_user=True
+            )
+        )
+
+        self.assertEqual(
+            self.tree_calls[-1], (self.dest.resolve(), self.source)
+        )
+
+    def test_sidebar_builds_the_tree_page_and_explains_the_clicks(self):
+        source = inspect.getsource(MainWindow._build_sidebar)
+
+        self.assertIn("DestTreePanel", source)
+        self.assertIn('add_named(self.dest_tree, "tree")', source)
+        self.assertIn(
+            "Click a folder to expand it; double-click a folder's name",
+            source,
+        )
+        self.assertIn("to move the current image there.", source)
+        self.assertNotIn(
+            "Click a folder to move the current image", source
+        )
+
+
+@unittest.skipIf(MainWindow is None, "GTK/libadwaita is not available")
 class LoadFolderTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -2239,13 +2540,28 @@ class LoadFolderTests(unittest.TestCase):
         window.images = []
         window.index = 0
         window.sorted_count = 0
+        window.dest_root = None
+        window._dest_root_auto = True
+        window._dest_error = None
         window._closed = False
         window._cancel_suggestions = lambda: None
         window._refresh_clip_dialog = lambda: None
-        window._prepare_dest_root = lambda _folder: None
         window._show_current = lambda: None
         window.set_title = lambda _title: None
         window.folder_search = SimpleNamespace(get_text=lambda: "")
+        window.dest_entry = SimpleNamespace(
+            set_text=lambda _text: None,
+            set_position=lambda _position: None,
+            remove_css_class=lambda _name: None,
+        )
+        window.folders_count = SimpleNamespace(
+            set_text=lambda _text: None
+        )
+        window.folder_stack = SimpleNamespace(
+            set_visible_child_name=lambda _name: None
+        )
+        window.folder_empty = SimpleNamespace(set_text=lambda _text: None)
+        window._restart_suggestions_if_viewing = lambda: None
         window.sidebar = SimpleNamespace(set_visible=lambda _value: None)
         window.stack = SimpleNamespace(
             set_visible_child_name=self.set_visible_child
@@ -2261,6 +2577,12 @@ class LoadFolderTests(unittest.TestCase):
         )
         window.source_tree = SimpleNamespace(
             set_current_folder=self.synced.append
+        )
+        self.tree_calls = []
+        window.dest_tree = SimpleNamespace(
+            set_root=lambda root, excluded: self.tree_calls.append(
+                (root, excluded)
+            )
         )
         return window
 
@@ -2296,6 +2618,50 @@ class LoadFolderTests(unittest.TestCase):
 
         self.assertEqual(self.synced, [self.source.resolve()])
         self.assertEqual(window.images, [self.image])
+
+    def test_successful_load_updates_the_destination_tree_exclusion(self):
+        window = self.make_window()
+
+        with mock.patch.object(
+            window_module, "find_images", return_value=[self.image]
+        ):
+            MainWindow.load_folder(window, self.source)
+
+        self.assertEqual(
+            self.tree_calls[-1],
+            (self.source.parent.resolve(), self.source.resolve()),
+        )
+
+    def test_manual_destination_updates_the_exclusion_for_each_source(self):
+        dest = self.root / "dest"
+        dest.mkdir()
+        other = self.root / "other"
+        other.mkdir()
+        other_image = other / "b.jpg"
+        other_image.write_bytes(b"image")
+        window = self.make_window()
+        window.dest_root = dest.resolve()
+        window._dest_root_auto = False
+
+        with mock.patch.object(
+            window_module, "find_images", return_value=[self.image]
+        ):
+            MainWindow.load_folder(window, self.source)
+
+        self.assertEqual(
+            self.tree_calls[-1],
+            (dest.resolve(), self.source.resolve()),
+        )
+
+        with mock.patch.object(
+            window_module, "find_images", return_value=[other_image]
+        ):
+            MainWindow.load_folder(window, other)
+
+        self.assertEqual(
+            self.tree_calls[-1],
+            (dest.resolve(), other.resolve()),
+        )
 
     def test_opening_the_current_folder_keeps_the_position(self):
         window = self.make_window()
