@@ -1142,6 +1142,66 @@ class ClipFolderFilterTests(unittest.TestCase):
         )
         self.assertEqual(window.rescans, [True])
 
+    def test_duplicate_exclusion_consumes_a_leftover_equal_exception(self):
+        window = self.make_window()
+        resolved = self.included.resolve()
+        window._settings = Settings(
+            clip_exclude_folders=(str(resolved),),
+            clip_include_folders=(str(resolved),),
+        )
+        removed = []
+        window._suggestions = SimpleNamespace(
+            remove_blocked_folders=lambda folders, **kwargs: removed.append(
+                (tuple(folders), kwargs)
+            )
+        )
+
+        MainWindow._add_clip_filter_folder(
+            window, "exclude", self.included
+        )
+
+        self.assertEqual(
+            window._settings.clip_exclude_folders, (str(resolved),)
+        )
+        self.assertEqual(window._settings.clip_include_folders, ())
+        self.assertEqual(len(window.saved), 1)
+        self.assertEqual(removed, [((resolved,), {})])
+        self.assertEqual(window.toasts, [])
+        self.assertEqual(
+            window.maintenance_calls,
+            [("Couldn't update the embedding cache", True)],
+        )
+        self.assertEqual(window.rescans, [True])
+
+    def test_duplicate_exclusion_keeps_ancestor_exception_override(self):
+        window = self.make_window()
+        excluded = self.included.resolve()
+        ancestor = self.folder.resolve()
+        window._settings = Settings(
+            clip_exclude_folders=(str(excluded),),
+            clip_include_folders=(str(excluded), str(ancestor)),
+        )
+        window._suggestions = SimpleNamespace(
+            remove_blocked_folders=lambda *args, **kwargs: self.fail(
+                "an ancestor exception must keep the subtree allowed"
+            )
+        )
+
+        MainWindow._add_clip_filter_folder(
+            window, "exclude", self.included
+        )
+
+        self.assertEqual(
+            window._settings.clip_exclude_folders, (str(excluded),)
+        )
+        self.assertEqual(
+            window._settings.clip_include_folders, (str(ancestor),)
+        )
+        self.assertEqual(len(window.saved), 1)
+        self.assertEqual(window.maintenance_calls, [])
+        self.assertEqual(window.toasts, [])
+        self.assertEqual(window.rescans, [True])
+
     def test_adding_an_exclusion_leaves_unrelated_exceptions_alone(self):
         window = self.make_window()
         other = self.root / "other-include"

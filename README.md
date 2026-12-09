@@ -114,9 +114,11 @@ destination folders and their subtrees are skipped by CLIP scanning and
 suggestions, and manual moves into a blocked destination do not relocate an
 embedding there. An exception re-enables that subfolder and its subtree, so
 excluding `/photos` while excepting `/photos/good` scans only the good
-destination subfolder. Removing an excluded folder also removes every exception
-inside it, including one shown under a more specific nested exclusion; excluding
-a folder that was previously excepted makes the exclusion win. The source image
+destination subfolder. Excluding a folder with an equal exception consumes that
+exception; an ancestor exception still overrides the new exclusion for its
+subtree. Re-excluding an already excluded folder removes any leftover equal
+exception. Removing an excluded folder also removes every exception inside it,
+including one shown under a more specific nested exclusion. The source image
 (and the next images prepared for suggestions) is always embedded: filters never
 apply to the source side. When a change blocks more destinations, CLIP deletes
 the newly blocked cached embeddings and rescans automatically, and the

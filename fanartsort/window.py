@@ -909,12 +909,8 @@ class MainWindow(Adw.ApplicationWindow):
         known = {
             str(resolve_path(Path(value))) for value in current
         }
-        if target in known:
-            label = "excluded" if kind == "exclude" else "included"
-            self._toast(f"Already in the {label} folders.")
-            return
-
-        before = self._clip_folder_filters()
+        included = []
+        exceptions = []
         if kind == "exclude":
             included = list(
                 getattr(self._settings, "clip_include_folders", ())
@@ -924,9 +920,23 @@ class MainWindow(Adw.ApplicationWindow):
                 for value in included
                 if str(resolve_path(Path(value))) != target
             ]
+        has_equal_exception = len(exceptions) != len(included)
+
+        if target in known and not (
+            kind == "exclude" and has_equal_exception
+        ):
+            label = "excluded" if kind == "exclude" else "included"
+            self._toast(f"Already in the {label} folders.")
+            return
+
+        before = self._clip_folder_filters()
+        if kind == "exclude":
+            excluded = (
+                current if target in known else current + [target]
+            )
             self._settings = replace(
                 self._settings,
-                clip_exclude_folders=tuple(current + [target]),
+                clip_exclude_folders=tuple(excluded),
                 clip_include_folders=tuple(exceptions),
             )
             self._save_preferences()
