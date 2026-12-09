@@ -461,6 +461,7 @@ class MainWindow(Adw.ApplicationWindow):
         page = getattr(self, "_clip_folder_filters_page", None)
         if navigation is None or page is None:
             return
+        self._rebuild_clip_folder_filters()
         visible = getattr(navigation, "get_visible_page", None)
         if callable(visible) and visible() is page:
             return
@@ -469,7 +470,6 @@ class MainWindow(Adw.ApplicationWindow):
             candidate is page for candidate in stack()
         ):
             return
-        self._rebuild_clip_folder_filters()
         navigation.push(page)
 
     @staticmethod
@@ -681,6 +681,7 @@ class MainWindow(Adw.ApplicationWindow):
 
         rows = []
         action_rows = []
+        home = self._resolved_home()
         add_row = self._make_clip_action_row(
             "Exclude folder…",
             "Block a destination folder from CLIP scanning and suggestions.",
@@ -702,7 +703,9 @@ class MainWindow(Adw.ApplicationWindow):
             parent_index = None
             parent_depth = -1
             for index, folder in enumerate(excluded):
-                if not is_within(candidate, folder):
+                # Both lists are resolved; never show an include that equals
+                # its exclusion as that exclusion's own child.
+                if candidate == folder or not is_within(candidate, folder):
                     continue
                 depth = len(folder.parts)
                 if depth > parent_depth:
@@ -717,7 +720,7 @@ class MainWindow(Adw.ApplicationWindow):
             title = folder.name or str(folder)
             row = Adw.ActionRow(
                 title=title,
-                subtitle=self._shorten_home(str(folder)),
+                subtitle=self._shorten_home(str(folder), home),
             )
             row.set_activatable(False)
 
@@ -726,10 +729,11 @@ class MainWindow(Adw.ApplicationWindow):
             except_button.add_css_class("flat")
             except_button.set_tooltip_text(tooltip)
             self._set_accessible_label(except_button, tooltip)
-            choose_exception = self._choose_clip_exception_folder
             except_button.connect(
                 "clicked",
-                lambda _button, target=folder: choose_exception(target),
+                lambda _button, target=folder: self._choose_clip_exception_folder(
+                    target
+                ),
             )
             row.add_suffix(except_button)
             row.add_suffix(
@@ -748,17 +752,16 @@ class MainWindow(Adw.ApplicationWindow):
                 candidate_title = candidate.name or str(candidate)
                 child_row = Adw.ActionRow(
                     title=candidate_title,
-                    subtitle=self._shorten_home(str(candidate)),
+                    subtitle=self._shorten_home(str(candidate), home),
                 )
                 child_row.set_activatable(False)
                 spacer = Gtk.Box()
                 spacer.set_size_request(14, -1)
                 child_row.add_prefix(spacer)
-                remove_exception = self._remove_clip_filter_folder
                 child_row.add_suffix(
                     self._make_clip_filter_remove_button(
                         f"Stop excepting {candidate}",
-                        lambda target=candidate: remove_exception(
+                        lambda target=candidate: self._remove_clip_filter_folder(
                             "include", target
                         ),
                     )
@@ -791,13 +794,20 @@ class MainWindow(Adw.ApplicationWindow):
             row.set_subtitle(f"{count} folders excluded")
 
     @staticmethod
-    def _shorten_home(path_str: str) -> str:
-        """Replace a resolved leading home directory with ``~``."""
+    def _resolved_home() -> str:
+        """Return the resolved home directory, or an empty string."""
 
         try:
-            home = str(resolve_path(Path.home())).rstrip("/")
+            return str(resolve_path(Path.home())).rstrip("/")
         except (OSError, RuntimeError, ValueError):
-            return path_str
+            return ""
+
+    @staticmethod
+    def _shorten_home(path_str: str, home: str | None = None) -> str:
+        """Replace a resolved leading home directory with ``~``."""
+
+        if home is None:
+            home = MainWindow._resolved_home()
         if not home:
             return path_str
         if path_str == home:
@@ -905,7 +915,24 @@ class MainWindow(Adw.ApplicationWindow):
             return
 
         before = self._clip_folder_filters()
-        self._set_clip_filter_folders(kind, current + [target])
+        if kind == "exclude":
+            included = list(
+                getattr(self._settings, "clip_include_folders", ())
+            )
+            exceptions = [
+                value
+                for value in included
+                if str(resolve_path(Path(value))) != target
+            ]
+            self._settings = replace(
+                self._settings,
+                clip_exclude_folders=tuple(current + [target]),
+                clip_include_folders=tuple(exceptions),
+            )
+            self._save_preferences()
+            self._rebuild_clip_folder_filters()
+        else:
+            self._set_clip_filter_folders(kind, current + [target])
         after = self._clip_folder_filters()
         if self._clip_blocked_folders_grew(before, after):
             self._purge_clip_blocked_cache()
