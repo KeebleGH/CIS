@@ -13,7 +13,7 @@ try:
     import gi
 
     gi.require_version("Gtk", "4.0")
-    from gi.repository import Gio
+    from gi.repository import Gio, Gtk
 
     from fanartsort.source_tree import (
         SourceTreePanel,
@@ -87,12 +87,18 @@ class FakeContent:
         self._folder_row = row
 
 
+class FakeSelection:
+    def __init__(self, item):
+        self.item = item
+
+    def get_item(self, position):
+        return self.item
+
+
 @unittest.skipIf(SourceTreePanel is None, "GTK is not available")
 class SourceTreeHelperTests(unittest.TestCase):
     def panel(self):
-        panel = SourceTreePanel.__new__(SourceTreePanel)
-        panel._toggle_on_single_click = False
-        return panel
+        return SourceTreePanel.__new__(SourceTreePanel)
 
     def test_filter_keeps_only_visible_directories(self):
         self.assertTrue(filter_info(file_info("Art")))
@@ -221,6 +227,39 @@ class SourceTreeHelperTests(unittest.TestCase):
         SourceTreePanel._on_content_clicked(
             panel, None, 1, 0.0, 0.0, content
         )
+
+        self.assertEqual(opened, [])
+
+    def test_row_activate_dispatches_the_selected_tree_row(self):
+        panel = self.panel()
+        opened = []
+        panel._on_folder_activated = opened.append
+
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp) / "Art"
+            folder.mkdir()
+            info = file_info("Art")
+            info.set_attribute_object(
+                "standard::file", Gio.File.new_for_path(str(folder))
+            )
+            store = Gio.ListStore.new(Gio.FileInfo)
+            store.append(info)
+            model = Gtk.TreeListModel.new(
+                store, False, False, lambda _info: None
+            )
+            panel.selection = FakeSelection(model.get_item(0))
+
+            SourceTreePanel._on_row_activate(panel, None, 0)
+
+        self.assertEqual(opened, [folder])
+
+    def test_row_activate_ignores_non_tree_rows(self):
+        panel = self.panel()
+        opened = []
+        panel._on_folder_activated = opened.append
+        panel.selection = FakeSelection(object())
+
+        SourceTreePanel._on_row_activate(panel, None, 0)
 
         self.assertEqual(opened, [])
 

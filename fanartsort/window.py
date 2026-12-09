@@ -871,10 +871,7 @@ class MainWindow(Adw.ApplicationWindow):
         self.sidebar.append(self.undo_button)
 
         hint = Gtk.Label(
-            label=(
-                "Click a folder to expand it; double-click a folder's name "
-                "to move the current image there."
-            ),
+            label="Click a folder to move the current image there.",
             xalign=0.0,
             wrap=True,
         )

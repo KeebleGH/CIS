@@ -16,15 +16,15 @@
 ## What it does
 
 Open the folder full of unsorted images. Fanart Sorter shows them one at a
-time and provides a tree of the character folders in your collection. Single
-click a folder to expand it; double-click a folder's name to move the image
-there and advance to the next one.
+time and provides a tree of the character folders in your collection. Use a
+folder's chevron to expand or collapse it; single click a folder to move the
+image there and advance to the next one.
 
 - **Source folder tree:** a collapsible panel on the left shows the folders in
   your Home directory; click a folder to sort the images directly inside it.
 - **Destination folder tree:** the right sidebar shows the folders inside your
-  destination. Single click expands a folder; double-click a folder's name
-  moves the current image into it.
+  destination. Use the chevron to expand or collapse a folder; single click a
+  folder to move the current image into it.
 - **Path box:** type an absolute path, a `~` path, or a path relative to Home in
   the box and press `Enter`; the folder button beside it opens the file chooser.
 - **Suggested folders:** with CLIP enabled, the five closest folders inside your destination folder appear at the top, including nested subfolders.
@@ -39,7 +39,7 @@ Your folder names are the categories:
 ```text
 haikyuu/
 ├── Unsorted/              ← open this folder
-├── Hinata Shoyo/          ← double-click its name to move the image here
+├── Hinata Shoyo/          ← click to move the image here
 ├── Tobio Kageyama/
 └── Karasuno/
 ```
