@@ -77,6 +77,7 @@ class DestTreePanel(FolderTreePanel):
         ):
             return
 
+        expanded = self.collect_expanded_paths()
         self._root = root
         self._excluded = excluded
         self._built = True
@@ -84,11 +85,20 @@ class DestTreePanel(FolderTreePanel):
         self.tree_model = None
 
         if root is None:
+            self.cancel_expansion_restore()
             self.selection.set_model(None)
             return
 
         file_obj = Gio.File.new_for_path(str(root))
         self._build_root_model(file_obj, self._filter_info, file_obj)
+        if excluded is not None:
+            expanded = [
+                path
+                for path in expanded
+                if not _same_path(path, excluded)
+                and excluded not in path.parents
+            ]
+        self.restore_expanded_paths(expanded, root)
 
     def _make_child_model(self, file_obj: Gio.File):
         return self._make_filtered_model(

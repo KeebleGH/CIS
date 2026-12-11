@@ -17,7 +17,10 @@ try:
     from gi.repository import Gio, Gtk
 
     from fanartsort.dest_tree import DestTreePanel
-    from fanartsort.source_tree import FolderTreePanel
+    from fanartsort.source_tree import (
+        FolderTreePanel,
+        _REVEAL_MAX_ATTEMPTS,
+    )
 except (ImportError, ValueError):  # pragma: no cover - GTK is optional
     DestTreePanel = None  # type: ignore[assignment]
     FolderTreePanel = None  # type: ignore[assignment]
@@ -38,10 +41,21 @@ def file_info(name, *, path=None, is_dir=True, hidden=False):
 
 
 class FakeRow:
-    def __init__(self, *, expanded=False, info=None):
+    def __init__(
+        self,
+        *,
+        expanded=False,
+        info=None,
+        children=None,
+        expandable=False,
+    ):
         self.expanded = expanded
         self.info = info
+        self.children = children
+        self.expandable = expandable
         self.set_calls = []
+        self.requested = []
+        self.child_rows = []
 
     def get_item(self):
         return self.info
@@ -52,6 +66,35 @@ class FakeRow:
     def set_expanded(self, value):
         self.expanded = value
         self.set_calls.append(value)
+
+    def is_expandable(self):
+        return self.expandable
+
+    def get_children(self):
+        return self.children
+
+    def get_child_row(self, position):
+        self.requested.append(position)
+        return self.child_rows[position]
+
+
+class FakeModel:
+    def __init__(self, items):
+        self.items = list(items)
+
+    def get_n_items(self):
+        return len(self.items)
+
+    def get_item(self, position):
+        return self.items[position]
+
+
+class FakeRootList:
+    def __init__(self, loading=False):
+        self.loading = loading
+
+    def is_loading(self):
+        return self.loading
 
 
 class FakeContent:
@@ -566,6 +609,416 @@ class DestTreeClickTests(unittest.TestCase):
 
         self.assertIsNone(panel.selection.model)
         self.assertIsNone(panel.tree_model)
+
+
+@unittest.skipIf(DestTreePanel is None, "GTK is not available")
+class DestTreeExpansionTests(unittest.TestCase):
+    def panel(self):
+        panel = DestTreePanel.__new__(DestTreePanel)
+        panel._restore_token = 0
+        panel._restore_paths = []
+        panel.root_list = None
+        panel.tree_model = None
+        return panel
+
+    def reroot_panel(self):
+        panel = self.panel()
+        panel._root = None
+        panel._excluded = None
+        panel._built = False
+        panel.selection = FakeSelection()
+        return panel
+
+    def test_collect_expanded_paths_walks_expanded_descendants(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            art = root / "Art"
+            sub = art / "Sub"
+            other = root / "Other"
+            child = FakeRow(
+                expanded=True, info=file_info("Sub", path=sub)
+            )
+            expanded = FakeRow(
+                expanded=True,
+                info=file_info("Art", path=art),
+                children=FakeModel([child]),
+            )
+            collapsed = FakeRow(info=file_info("Other", path=other))
+            panel = self.panel()
+            panel.tree_model = FakeModel(
+                [object(), collapsed, expanded]
+            )
+
+            self.assertEqual(
+                panel.collect_expanded_paths(), [art, sub]
+            )
+
+    def test_collect_expanded_paths_without_a_model_is_empty(self):
+        self.assertEqual(self.panel().collect_expanded_paths(), [])
+
+    def test_restore_step_expands_the_recorded_row(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            art = Path(tmp) / "Art"
+            row = FakeRow(
+                info=file_info("Art", path=art), expandable=True
+            )
+            panel = self.panel()
+            panel._restore_token = 3
+            panel._restore_paths = [art]
+            panel.tree_model = FakeModel([row])
+            panel.root_list = FakeRootList()
+
+            panel._restore_step(3, art, ("Art",), 0, 0, [])
+
+        self.assertTrue(row.expanded)
+        self.assertEqual(row.set_calls, [True])
+        self.assertEqual(panel._restore_paths, [])
+
+    def test_restore_step_binds_depth_zero_by_path_not_name(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            nested_art = root / "Alpha" / "Art"
+            top_level_art = root / "Art"
+            nested = FakeRow(
+                info=file_info("Art", path=nested_art),
+                expandable=True,
+            )
+            top_level = FakeRow(
+                info=file_info("Art", path=top_level_art),
+                expandable=True,
+            )
+            panel = self.panel()
+            panel._restore_token = 3
+            panel._restore_paths = [top_level_art]
+            panel.tree_model = FakeModel([nested, top_level])
+            panel.root_list = FakeRootList()
+
+            panel._restore_step(
+                3, top_level_art, ("Art",), 0, 0, []
+            )
+
+        self.assertEqual(nested.set_calls, [])
+        self.assertFalse(nested.expanded)
+        self.assertEqual(top_level.set_calls, [True])
+        self.assertTrue(top_level.expanded)
+        self.assertEqual(panel._restore_paths, [])
+
+    def test_restore_step_expands_each_level_after_children_load(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            art = root / "Art"
+            sub = art / "Sub"
+            child = FakeRow(
+                info=file_info("Sub", path=sub), expandable=True
+            )
+            parent = FakeRow(
+                info=file_info("Art", path=art),
+                expandable=True,
+                children=FakeModel([child]),
+            )
+            parent.child_rows = [child]
+            panel = self.panel()
+            panel._restore_token = 3
+            panel._restore_paths = [sub]
+            panel.tree_model = FakeModel([parent])
+            panel.root_list = FakeRootList()
+            scheduled = []
+
+            def timeout_add(_ms, callback, *args):
+                scheduled.append((callback, args))
+                return 1
+
+            with mock.patch(
+                "fanartsort.source_tree.GLib.timeout_add",
+                side_effect=timeout_add,
+            ):
+                panel._restore_step(3, sub, ("Art", "Sub"), 0, 0, [])
+                self.assertTrue(parent.expanded)
+                self.assertEqual(len(scheduled), 1)
+                callback, args = scheduled[0]
+                callback(*args)
+
+        self.assertEqual(parent.set_calls, [True])
+        self.assertTrue(child.expanded)
+        self.assertEqual(child.set_calls, [True])
+        self.assertEqual(panel._restore_paths, [])
+
+    def test_restore_step_retries_while_children_load(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            art = root / "Art"
+            sub = art / "Sub"
+            child = FakeRow(
+                info=file_info("Sub", path=sub), expandable=True
+            )
+            parent = FakeRow(
+                expanded=True,
+                info=file_info("Art", path=art),
+                expandable=True,
+            )
+            parent.child_rows = [child]
+            panel = self.panel()
+            panel._restore_token = 3
+            panel._restore_paths = [sub]
+            panel.tree_model = FakeModel([parent])
+            scheduled = []
+
+            def timeout_add(ms, callback, *args):
+                scheduled.append((ms, callback, args))
+                return 1
+
+            with mock.patch(
+                "fanartsort.source_tree.GLib.timeout_add",
+                side_effect=timeout_add,
+            ):
+                panel._restore_step(
+                    3, sub, ("Art", "Sub"), 1, 0, [parent]
+                )
+
+                self.assertEqual(len(scheduled), 1)
+                ms, callback, args = scheduled[0]
+                self.assertGreater(ms, 0)
+                self.assertEqual(args[3], 1)
+                self.assertEqual(args[4], 1)
+                self.assertEqual(panel._restore_paths, [sub])
+
+                parent.children = FakeModel([child])
+                callback(*args)
+
+        self.assertTrue(child.expanded)
+        self.assertEqual(panel._restore_paths, [])
+
+    def test_restore_step_ignores_a_stale_token(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            art = Path(tmp) / "Art"
+            row = FakeRow(
+                info=file_info("Art", path=art), expandable=True
+            )
+            panel = self.panel()
+            panel._restore_token = 4
+            panel._restore_paths = [art]
+            panel.tree_model = FakeModel([row])
+            panel.root_list = FakeRootList()
+
+            panel._restore_step(3, art, ("Art",), 0, 0, [])
+
+        self.assertFalse(row.expanded)
+        self.assertEqual(row.set_calls, [])
+        self.assertEqual(panel._restore_paths, [art])
+
+    def test_second_restore_cancels_a_scheduled_walk(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            art = root / "Art"
+            other = root / "Other"
+            art_row = FakeRow(
+                info=file_info("Art", path=art), expandable=True
+            )
+            other_row = FakeRow(
+                info=file_info("Other", path=other), expandable=True
+            )
+            panel = self.panel()
+            panel.tree_model = FakeModel([art_row, other_row])
+            panel.root_list = FakeRootList()
+            scheduled = []
+
+            def timeout_add(_ms, callback, *args):
+                scheduled.append((callback, args))
+                return len(scheduled)
+
+            with mock.patch(
+                "fanartsort.source_tree.GLib.timeout_add",
+                side_effect=timeout_add,
+            ):
+                panel.restore_expanded_paths([art], root)
+                self.assertEqual(len(scheduled), 1)
+                first_callback, first_args = scheduled[0]
+
+                panel.restore_expanded_paths([other], root)
+                self.assertEqual(len(scheduled), 2)
+                self.assertEqual(panel._restore_paths, [other])
+
+                first_callback(*first_args)
+                self.assertFalse(art_row.expanded)
+                self.assertEqual(panel._restore_paths, [other])
+
+                second_callback, second_args = scheduled[1]
+                second_callback(*second_args)
+
+        self.assertTrue(other_row.expanded)
+        self.assertEqual(panel._restore_paths, [])
+
+    def test_restore_step_gives_up_after_max_attempts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            art = root / "Art"
+            sub = art / "Sub"
+            parent = FakeRow(
+                expanded=True,
+                info=file_info("Art", path=art),
+                expandable=True,
+            )
+            panel = self.panel()
+            panel._restore_token = 3
+            panel._restore_paths = [sub]
+            panel.tree_model = FakeModel([parent])
+
+            with mock.patch(
+                "fanartsort.source_tree.GLib.timeout_add"
+            ) as timeout_add:
+                panel._restore_step(
+                    3,
+                    sub,
+                    ("Art", "Sub"),
+                    1,
+                    _REVEAL_MAX_ATTEMPTS,
+                    [parent],
+                )
+
+        timeout_add.assert_not_called()
+        self.assertEqual(panel._restore_paths, [])
+
+    def test_restore_expanded_paths_keeps_only_paths_below_root(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            art = root / "Art"
+            sub = art / "Sub"
+            sibling = root / "Other"
+            panel = self.panel()
+            panel.tree_model = FakeModel([])
+
+            with mock.patch(
+                "fanartsort.source_tree.GLib.timeout_add"
+            ) as timeout_add:
+                panel.restore_expanded_paths(
+                    [art, sub, sibling], art
+                )
+
+        self.assertEqual(panel._restore_paths, [sub])
+        self.assertEqual(timeout_add.call_count, 1)
+
+    def test_rerooting_keeps_only_expanded_paths_below_the_new_root(self):
+        panel = self.reroot_panel()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            art = root / "Art"
+            sub = art / "Sub"
+            sibling = root / "Other"
+            sub.mkdir(parents=True)
+
+            panel.collect_expanded_paths = mock.Mock(
+                return_value=[sub, sibling]
+            )
+            with mock.patch(
+                "fanartsort.source_tree.GLib.timeout_add"
+            ) as timeout_add:
+                DestTreePanel.set_root(panel, art, None)
+
+        panel.collect_expanded_paths.assert_called_once_with()
+        self.assertEqual(panel._root, art)
+        self.assertEqual(panel._restore_paths, [sub])
+        self.assertEqual(timeout_add.call_count, 1)
+
+    def test_rerooting_never_restores_the_excluded_folder(self):
+        panel = self.reroot_panel()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            excluded = root / "Unsorted"
+            excluded.mkdir()
+
+            panel.collect_expanded_paths = mock.Mock(
+                return_value=[excluded]
+            )
+            with mock.patch(
+                "fanartsort.source_tree.GLib.timeout_add"
+            ) as timeout_add:
+                DestTreePanel.set_root(panel, root, excluded)
+
+        self.assertEqual(panel._restore_paths, [])
+        timeout_add.assert_not_called()
+
+    def test_rerooting_skips_paths_inside_the_excluded_folder(self):
+        panel = self.reroot_panel()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            excluded = root / "Unsorted"
+            inner = excluded / "Inner"
+            inner.mkdir(parents=True)
+
+            panel.collect_expanded_paths = mock.Mock(
+                return_value=[inner]
+            )
+            with mock.patch(
+                "fanartsort.source_tree.GLib.timeout_add"
+            ) as timeout_add:
+                DestTreePanel.set_root(panel, root, excluded)
+
+        self.assertEqual(panel._restore_paths, [])
+        timeout_add.assert_not_called()
+
+    def test_rerooting_merges_restores_still_in_flight(self):
+        panel = self.reroot_panel()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            art = root / "Art"
+            sub = art / "Sub"
+            panel._restore_token = 0
+            panel.tree_model = FakeModel(
+                [
+                    FakeRow(
+                        expanded=True,
+                        info=file_info("Art", path=art),
+                    )
+                ]
+            )
+            panel.root_list = FakeRootList()
+            panel.selection = FakeSelection()
+
+            with mock.patch(
+                "fanartsort.source_tree.GLib.timeout_add"
+            ) as timeout_add:
+                panel.restore_expanded_paths([sub], root)
+                self.assertEqual(panel._restore_paths, [sub])
+                self.assertEqual(timeout_add.call_count, 1)
+
+                DestTreePanel.set_root(panel, art, None)
+
+        self.assertEqual(panel._restore_paths, [sub])
+        self.assertGreater(timeout_add.call_count, 1)
+
+    def test_setting_no_root_clears_restore_state(self):
+        panel = self.reroot_panel()
+        panel._restore_paths = [Path("/tmp/Art")]
+        panel._restore_token = 7
+        panel.tree_model = FakeModel([])
+
+        DestTreePanel.set_root(panel, None, None)
+
+        self.assertEqual(panel._restore_paths, [])
+        self.assertGreater(panel._restore_token, 7)
+        self.assertIsNone(panel.tree_model)
+        self.assertIsNone(panel.selection.model)
+
+    def test_unchanged_root_skips_expansion_collection(self):
+        panel = self.reroot_panel()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            panel.collect_expanded_paths = mock.Mock(return_value=[])
+            with mock.patch(
+                "fanartsort.source_tree.GLib.timeout_add"
+            ):
+                DestTreePanel.set_root(panel, root, None)
+
+            built = panel.tree_model
+            panel.collect_expanded_paths.reset_mock()
+            with mock.patch(
+                "fanartsort.source_tree.GLib.timeout_add"
+            ) as timeout_add:
+                DestTreePanel.set_root(panel, root, None)
+
+        panel.collect_expanded_paths.assert_not_called()
+        timeout_add.assert_not_called()
+        self.assertIs(panel.tree_model, built)
 
 
 if __name__ == "__main__":
