@@ -37,8 +37,8 @@ image there and advance to the next one, or double click it to sort inside it.
   absolute path, a `~` path, or a path relative to Home, then press `Enter` to
   apply it or `Escape` to cancel. The folder button beside each bar opens the
   file chooser.
-- **Suggested folders:** with CLIP enabled, the five closest folders inside your destination folder appear at the top, including nested subfolders.
-- **Search or create:** type to filter destination folders, including nested subfolders; press `Enter` to move to a unique match or create the typed folder.
+- **Suggested folders:** with CLIP enabled, the five closest folders inside your destination folder appear at the top, including nested subfolders. Single click a folder to move the current image into it after the double-click window; double click it to make it the new destination.
+- **Search or create:** type to filter destination folders, including nested subfolders; single click a result to move the image there after the double-click window, double click it to make it the new destination, or press `Enter` to move to a unique match or create the typed folder.
 - **Skip:** leave an image for later.
 - **Remove Photo:** send it to the system trash.
 - **Undo:** take back the last move from the right sidebar.
