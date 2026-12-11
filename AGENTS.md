@@ -73,7 +73,7 @@ tests. Window tests skip cleanly when GTK/libadwaita is unavailable.
 | `packaging/cis.desktop.in`, `data/icons/` | Desktop entry template and app icons. |
 | `requirements-ml.txt` | Optional ML dependencies: numpy, Pillow, onnxruntime. |
 | `tests/` | `unittest` suites plus `test_install_script.py` (pytest); `window_helpers.py` is the shared GTK/fake hub. |
-| `README.md` | User manual: install, update, migration, shortcuts, CLIP behaviour, filters, uninstall. |
+| `README.md` | Short user guide: features, install, update, enabling CLIP, shortcuts, uninstall. Keep it concise. |
 
 ## Runtime flows
 
