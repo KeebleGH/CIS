@@ -343,7 +343,7 @@ class MainWindow(Adw.ApplicationWindow):
         if getattr(Adw, "Dialog", None) is None:
             raise RuntimeError(
                 "The CLIP dialog requires libadwaita 1.5 or newer. "
-                "Please upgrade libadwaita to use this version of fanart-sort."
+                "Please upgrade libadwaita to use this version of CIS."
             )
 
     def _build_clip_dialog(self) -> None:

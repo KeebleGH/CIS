@@ -1,14 +1,14 @@
 [Desktop Entry]
 Type=Application
 Version=1.0
-Name=Fanart Sorter
+Name=CIS
 GenericName=Image Sorter
-Comment=Sort fanart into character folders
+Comment=Sort images into folders with CLIP
 Exec=@EXEC@ %f
-Icon=io.github.fanartsort.FanartSorter
+Icon=io.github.KeebleGH.CIS
 Terminal=false
 Categories=Graphics;2DGraphics;Viewer;
-Keywords=fanart;sort;images;folders;
+Keywords=images;sort;folders;clip;
 MimeType=inode/directory;
 StartupNotify=true
-StartupWMClass=fanart-sort
+StartupWMClass=cis

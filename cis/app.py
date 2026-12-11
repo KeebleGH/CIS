@@ -18,7 +18,7 @@ from .core import APP_DISPLAY_NAME, APP_ID, APP_NAME
 from .window import MainWindow
 
 
-class FanartSortApplication(Adw.Application):
+class CisApplication(Adw.Application):
     """Single-window GTK application."""
 
     def __init__(
@@ -130,13 +130,13 @@ def main(argv: list[str] | None = None) -> int:
         startup_error = str(exc)
         ml_env.log(f"startup restart failed: {exc}")
 
-    app = FanartSortApplication(folder, args, startup_error=startup_error)
+    app = CisApplication(folder, args, startup_error=startup_error)
     code = app.run([sys.argv[0]])
     if app.restart_pending:
         try:
             ml_env.reexec("cis", args)
         except ml_env.MlEnvError as exc:
             ml_env.log(f"app restart failed: {exc}")
-            print(f"fanart-sort: {exc}", file=sys.stderr)
+            print(f"cis: {exc}", file=sys.stderr)
             return 1
     return code

@@ -1,4 +1,4 @@
-"""Small GTK-free preference store for Fanart Sorter.
+"""Small GTK-free preference store for CIS.
 
 Settings live in a single JSON file below ``$XDG_CONFIG_HOME`` (or
 ``~/.config``).  Loading is deliberately forgiving: a missing, unreadable,

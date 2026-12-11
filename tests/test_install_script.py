@@ -14,7 +14,7 @@ from types import SimpleNamespace
 import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-ICON_ID = "io.github.cis.FanartSorter"
+ICON_ID = "io.github.KeebleGH.CIS"
 ICON_FILES = (
     (
         "data/icons/hicolor/scalable/apps/" + ICON_ID + ".svg",
@@ -42,7 +42,7 @@ def make_env(tmp_path: Path) -> dict[str, str]:
     home.mkdir(parents=True, exist_ok=True)
     env = os.environ.copy()
     for key in list(env):
-        if key.startswith("FANART_SORT_"):
+        if key.startswith(("FANART_SORT_", "CIS_")):
             env.pop(key)
     for key in ("GIT_DIR", "GIT_WORK_TREE", "GIT_CEILING_DIRECTORIES"):
         env.pop(key, None)
@@ -94,9 +94,9 @@ def run_uninstall(
 def install_paths(tmp_path: Path) -> tuple[Path, Path, Path]:
     data_home = tmp_path / "xdg-data"
     return (
-        tmp_path / "xdg-bin" / "fanart-sort",
+        tmp_path / "xdg-bin" / "cis",
         data_home / "applications" / f"{ICON_ID}.desktop",
-        data_home / "fanart-sort" / "installed.json",
+        data_home / "cis" / "installed.json",
     )
 
 
@@ -113,9 +113,9 @@ def git_env() -> dict[str, str]:
         env.pop(key, None)
     env.update(
         {
-            "GIT_AUTHOR_NAME": "Fanart Sorter Tests",
+            "GIT_AUTHOR_NAME": "CIS Tests",
             "GIT_AUTHOR_EMAIL": "tests@example.invalid",
-            "GIT_COMMITTER_NAME": "Fanart Sorter Tests",
+            "GIT_COMMITTER_NAME": "CIS Tests",
             "GIT_COMMITTER_EMAIL": "tests@example.invalid",
             "GIT_CONFIG_NOSYSTEM": "1",
             "GIT_CONFIG_GLOBAL": "/dev/null",
@@ -155,10 +155,10 @@ def copy_skeleton_file(root: Path, relative: str) -> None:
 
 def make_skeleton(root: Path, version: str = "0.6.0") -> None:
     """Create the smallest checkout the installer knows how to handle."""
-    copy_skeleton_file(root, "bin/fanart-sort")
+    copy_skeleton_file(root, "bin/cis")
     copy_skeleton_file(root, "scripts/install.sh")
     copy_skeleton_file(root, "scripts/uninstall.sh")
-    copy_skeleton_file(root, "packaging/fanart-sort.desktop.in")
+    copy_skeleton_file(root, "packaging/cis.desktop.in")
     for source, _ in ICON_FILES:
         copy_skeleton_file(root, source)
     core = root / "cis" / "core.py"
@@ -211,14 +211,14 @@ def test_fresh_install_creates_launcher_icons_desktop_and_metadata(
     launcher, desktop, metadata = install_paths(tmp_path)
 
     assert launcher.is_symlink()
-    assert launcher.resolve() == (REPO_ROOT / "bin" / "fanart-sort").resolve()
+    assert launcher.resolve() == (REPO_ROOT / "bin" / "cis").resolve()
 
     assert desktop.is_file()
     desktop_text = desktop.read_text(encoding="utf-8")
     exec_line = next(
         line for line in desktop_text.splitlines() if line.startswith("Exec=")
     )
-    assert str(REPO_ROOT / "bin" / "fanart-sort") in exec_line
+    assert str(REPO_ROOT / "bin" / "cis") in exec_line
     assert exec_line.endswith(" %f")
 
     for source_relative, installed_relative in ICON_FILES:
@@ -270,7 +270,7 @@ def test_update_fast_forwards_and_records_new_version(tmp_path: Path) -> None:
 
     result = run_install(repo.work, env, "--update")
     assert result.returncode == 0, result.stderr
-    assert "Updating Fanart Sorter 0.6.0" in result.stdout
+    assert "Updating CIS 0.6.0" in result.stdout
     assert "0.6.0 (" in result.stdout
     assert "→ 0.7.0 (" in result.stdout
 
@@ -278,7 +278,7 @@ def test_update_fast_forwards_and_records_new_version(tmp_path: Path) -> None:
     assert source_version(repo.work) == "0.7.0"
 
     launcher, desktop, metadata = install_paths(tmp_path)
-    assert launcher.resolve() == (repo.work / "bin" / "fanart-sort").resolve()
+    assert launcher.resolve() == (repo.work / "bin" / "cis").resolve()
     assert desktop.is_file()
 
     data = json.loads(metadata.read_text(encoding="utf-8"))
@@ -380,7 +380,7 @@ def test_nested_checkout_is_not_treated_as_top_level(tmp_path: Path) -> None:
     result = run_install(nested, env, "--update")
     assert result.returncode != 0
     assert "not at the root of a git checkout" in result.stderr
-    assert "Installing Fanart Sorter" not in result.stdout
+    assert "Installing CIS" not in result.stdout
     assert metadata.read_bytes() == metadata_before
 
 
@@ -413,7 +413,7 @@ def test_update_pull_failure_preserves_previous_install(tmp_path: Path) -> None:
     result = run_install(repo.work, env, "--update")
     assert result.returncode != 0
     assert "git pull --ff-only failed" in result.stderr
-    assert "Installing Fanart Sorter" not in result.stdout
+    assert "Installing CIS" not in result.stdout
     assert (
         os.readlink(launcher),
         desktop.read_bytes(),
@@ -440,7 +440,7 @@ def test_update_refuses_non_fast_forward(tmp_path: Path) -> None:
     result = run_install(repo.work, env, "--update")
     assert result.returncode != 0
     assert "git pull --ff-only failed" in result.stderr
-    assert "Installing Fanart Sorter" not in result.stdout
+    assert "Installing CIS" not in result.stdout
     assert short_commit(repo.work) == commit_before
     assert metadata.read_bytes() == metadata_before
 
@@ -528,7 +528,7 @@ def test_metadata_write_failure_warns_but_installs(tmp_path: Path) -> None:
     env = make_env(tmp_path)
     env["GIT_CEILING_DIRECTORIES"] = str(plain)
 
-    metadata_file = tmp_path / "xdg-data" / "fanart-sort" / "installed.json"
+    metadata_file = tmp_path / "xdg-data" / "cis" / "installed.json"
     metadata_file.mkdir(parents=True)
 
     result = run_install(plain, env)
@@ -559,7 +559,7 @@ def test_uninstall_removes_metadata_and_cleans_data_dir(tmp_path: Path) -> None:
 
     result = run_uninstall(plain, env, "--yes", "--force")
     assert result.returncode == 0, result.stderr
-    assert "Fanart Sorter removed." in result.stdout
+    assert "CIS removed." in result.stdout
     assert not launcher.exists()
     assert not desktop.exists()
     assert not metadata.exists()
@@ -584,7 +584,7 @@ def test_uninstall_keep_venv_removes_metadata_but_keeps_venv(
 
     result = run_uninstall(plain, env, "--yes", "--force", "--keep-venv")
     assert result.returncode == 0, result.stderr
-    assert "Fanart Sorter removed." in result.stdout
+    assert "CIS removed." in result.stdout
     assert not launcher.exists()
     assert not desktop.exists()
     assert not metadata.exists()
@@ -609,3 +609,87 @@ def test_update_over_existing_install_overwrites_metadata(tmp_path: Path) -> Non
     assert new_data["version"] == "0.7.0"
     assert new_data["commit"] == new_commit
     assert new_data["commit"] != old_data["commit"]
+
+
+def test_install_removes_legacy_launcher_symlink(tmp_path: Path) -> None:
+    plain = tmp_path / "plain"
+    make_skeleton(plain)
+    env = make_env(tmp_path)
+    env["GIT_CEILING_DIRECTORIES"] = str(plain)
+
+    bin_dir = tmp_path / "xdg-bin"
+    bin_dir.mkdir()
+    legacy = bin_dir / "fanart-sort"
+    legacy.symlink_to(plain / "bin" / "fanart-sort")
+
+    result = run_install(plain, env)
+    assert result.returncode == 0, result.stderr
+    assert not legacy.is_symlink()
+    assert not legacy.exists()
+    assert (bin_dir / "cis").is_symlink()
+
+
+def test_install_removes_legacy_desktop_and_icons(tmp_path: Path) -> None:
+    plain = tmp_path / "plain"
+    make_skeleton(plain)
+    env = make_env(tmp_path)
+    env["GIT_CEILING_DIRECTORIES"] = str(plain)
+
+    data_home = tmp_path / "xdg-data"
+    legacy_id = "io.github.fanartsort.FanartSorter"
+    desktop = data_home / "applications" / f"{legacy_id}.desktop"
+    icon = data_home / "icons" / "hicolor" / "scalable" / "apps" / (
+        f"{legacy_id}.svg"
+    )
+    symbolic = data_home / "icons" / "hicolor" / "symbolic" / "apps" / (
+        f"{legacy_id}-symbolic.svg"
+    )
+    for path in (desktop, icon, symbolic):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("legacy\n", encoding="utf-8")
+
+    result = run_install(plain, env)
+    assert result.returncode == 0, result.stderr
+    assert not desktop.exists()
+    assert not icon.exists()
+    assert not symbolic.exists()
+
+
+def test_install_migrates_legacy_metadata(tmp_path: Path) -> None:
+    plain = tmp_path / "plain"
+    make_skeleton(plain)
+    env = make_env(tmp_path)
+    env["GIT_CEILING_DIRECTORIES"] = str(plain)
+
+    legacy_dir = tmp_path / "xdg-data" / "fanart-sort"
+    legacy_dir.mkdir(parents=True)
+    legacy = legacy_dir / "installed.json"
+    legacy.write_text('{"version": "0.5.0"}\n', encoding="utf-8")
+
+    result = run_install(plain, env)
+    assert result.returncode == 0, result.stderr
+    assert not legacy.exists()
+    assert not legacy_dir.exists()
+
+    _, _, metadata = install_paths(tmp_path)
+    assert metadata.is_file()
+    assert json.loads(metadata.read_text(encoding="utf-8"))["version"] == "0.6.0"
+
+
+def test_install_leaves_unrelated_legacy_launcher_untouched(
+    tmp_path: Path,
+) -> None:
+    plain = tmp_path / "plain"
+    make_skeleton(plain)
+    env = make_env(tmp_path)
+    env["GIT_CEILING_DIRECTORIES"] = str(plain)
+
+    bin_dir = tmp_path / "xdg-bin"
+    bin_dir.mkdir()
+    unrelated = bin_dir / "fanart-sort"
+    unrelated.write_text("#!/bin/sh\necho not ours\n", encoding="utf-8")
+
+    result = run_install(plain, env)
+    assert result.returncode == 0, result.stderr
+    assert unrelated.read_text(encoding="utf-8") == "#!/bin/sh\necho not ours\n"
+    assert "not installed by this app" in result.stderr

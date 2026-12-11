@@ -1,7 +1,7 @@
 """ONNX inference for the CLIP image embedder.
 
 The heavy dependencies (``onnxruntime``, ``numpy``, ``Pillow``) are optional
-and loaded lazily, so the rest of fanart-sort keeps working when the CLIP
+and loaded lazily, so the rest of CIS keeps working when the CLIP
 suggestion extra is not installed.  Nothing here imports GTK, and the
 preprocessing functions can be tested with a fake ONNX session.
 """

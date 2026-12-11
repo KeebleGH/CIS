@@ -1,21 +1,23 @@
 <p align="center">
-  <img src="docs/icon.png" width="96" alt="Fanart Sorter icon">
+  <img src="docs/icon.png" width="96" alt="CIS icon">
 </p>
 
-<h1 align="center">Fanart Sorter</h1>
+<h1 align="center">CIS</h1>
+
+<p align="center">CLIP Image Sorter</p>
 
 <p align="center">
   <strong>One image. One click. The right character folder.</strong><br>
-  A small GTK4 app for sorting a folder of unsorted fanart.
+  A small GTK4 app for sorting a folder of unsorted images.
 </p>
 
 <p align="center">
-  <img src="docs/screenshot.jpg" alt="Fanart Sorter sorting a folder of fanart" width="900">
+  <img src="docs/screenshot.jpg" alt="CIS sorting a folder of images" width="900">
 </p>
 
 ## What it does
 
-Open the folder full of unsorted images. Fanart Sorter shows them one at a
+Open the folder full of unsorted images. CIS shows them one at a
 time and provides a tree of the character folders in your collection. Use a
 folder's chevron to expand or collapse it; single click a folder to move the
 image there and advance to the next one, or double click it to sort inside it.
@@ -82,11 +84,11 @@ cd Fanart-sorter
 ./scripts/install.sh
 ```
 
-Launch **Fanart Sorter** from the application menu, or run:
+Launch **CIS** from the application menu, or run:
 
 ```bash
-fanart-sort
-fanart-sort ~/Pictures/haikyuu/Unsorted
+cis
+cis ~/Pictures/haikyuu/Unsorted
 ```
 
 The installer needs no root. On first launch, the app may install `numpy`,
@@ -162,7 +164,7 @@ To enable it:
 
 The **CLIP** dialog can also rescan files, delete and rebuild the embedding
 cache, verify or remove the model, and open the model/cache folders. Embeddings
-are cached in `~/.cache/fanart-sort/embeddings`, so later scans are faster.
+are cached in `~/.cache/cis/embeddings`, so later scans are faster.
 
 ## Uninstall
 

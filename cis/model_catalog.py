@@ -1,4 +1,4 @@
-"""Static catalog of the image-recognition models fanart-sort can use.
+"""Static catalog of the image-recognition models CIS can use.
 
 The catalog now contains a single model: CLIP ViT-B/32, used to compare fanart
 images and recommend destination folders.  Every entry pins a Hugging Face

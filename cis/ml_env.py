@@ -153,7 +153,7 @@ def env_python(env_dir: Path | None = None) -> Path:
 def host_python() -> Path:
     """Return the interpreter to base a private environment on.
 
-    If fanart-sort is already running inside a virtualenv, use the base
+    If CIS is already running inside a virtualenv, use the base
     interpreter rather than nesting environments.
     """
 

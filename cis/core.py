@@ -14,9 +14,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-APP_NAME = "fanart-sort"
-APP_DISPLAY_NAME = "Fanart Sorter"
-APP_ID = "io.github.cis.FanartSorter"
+APP_NAME = "cis"
+APP_DISPLAY_NAME = "CIS"
+APP_ID = "io.github.KeebleGH.CIS"
 VERSION = "0.6.0"
 
 IMAGE_EXTS = frozenset(
