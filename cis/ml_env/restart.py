@@ -27,6 +27,7 @@ def _can_import_gtk(python: Path) -> tuple[bool, str]:
     script = (
         "import gi; "
         "gi.require_version('Gtk', '4.0'); "
+        "gi.require_version('Gdk', '4.0'); "
         "gi.require_version('Adw', '1'); "
         "from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango"
     )

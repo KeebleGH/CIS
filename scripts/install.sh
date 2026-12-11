@@ -154,15 +154,18 @@ if [ -e "$legacy_launcher" ] || [ -L "$legacy_launcher" ]; then
     legacy_ours=0
     if [ -L "$legacy_launcher" ]; then
         legacy_target=$(readlink -- "$legacy_launcher" 2>/dev/null || true)
-        # The common leftover is a dangling link into the old checkout.
+        # The common leftover points straight at the old checkout's launcher.
         if [ "$legacy_target" = "$repo/bin/fanart-sort" ]; then
             legacy_ours=1
         else
+            # A relative target is resolved against the link's directory.
             case $legacy_target in
                 /*) ;;
                 *) legacy_target=$(dirname -- "$legacy_launcher")/$legacy_target ;;
             esac
-            # Otherwise only keep following a link to a real legacy launcher.
+            # Accept the target only when [ -f ] finds an existing regular
+            # file there (which may follow further symlink hops) carrying
+            # both legacy launcher markers.
             if [ -f "$legacy_target" ] && \
                     grep -q 'fanart-sort launcher' "$legacy_target" 2>/dev/null && \
                     grep -q 'python3 -m fanartsort' "$legacy_target" 2>/dev/null; then

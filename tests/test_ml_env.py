@@ -319,6 +319,20 @@ class ReexecTests(unittest.TestCase):
         self.assertEqual(run.call_args.kwargs["timeout"], 30)
         self.assertTrue(run.call_args.kwargs["clean_env"])
 
+    def test_can_import_gtk_probe_pins_gdk_gtk_and_adw(self):
+        result = subprocess.CompletedProcess([], 0, "", "")
+        with mock.patch.object(
+            status_module, "_run_quiet", return_value=result
+        ) as run:
+            self.assertEqual(
+                restart_module._can_import_gtk(self.python), (True, "")
+            )
+
+        script = run.call_args.args[0][2]
+        self.assertIn("require_version('Gdk', '4.0')", script)
+        self.assertIn("require_version('Gtk', '4.0')", script)
+        self.assertIn("require_version('Adw', '1')", script)
+
     def test_can_import_gtk_failure_prefers_stderr(self):
         result = subprocess.CompletedProcess([], 1, "stdout", "stderr\n")
         with mock.patch.object(

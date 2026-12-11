@@ -30,6 +30,7 @@ from .folder_tree import (
     filter_info,
     sort_info,
 )
+from .ui.accessibility import set_accessible_label
 
 
 __all__ = ["SourceTreePanel", "filter_info", "sort_info"]
@@ -103,12 +104,7 @@ class SourceTreePanel(FolderTreePanel):
 
     @staticmethod
     def _set_accessible_label(widget: Gtk.Widget, text: str) -> None:
-        try:
-            widget.update_property(
-                [Gtk.AccessibleProperty.LABEL], [text]
-            )
-        except (AttributeError, TypeError):
-            pass
+        set_accessible_label(widget, text)
 
     def _on_path_changed(self, _entry: Gtk.Entry) -> None:
         self.path_entry.remove_css_class("error")

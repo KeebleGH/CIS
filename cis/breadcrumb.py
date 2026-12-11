@@ -20,6 +20,8 @@ gi.require_version("Gdk", "4.0")
 
 from gi.repository import Gdk, Gio, GLib, Gtk, Pango
 
+from .ui.accessibility import set_accessible_label
+
 
 @dataclass(frozen=True)
 class PathSegment:
@@ -444,12 +446,7 @@ class BreadcrumbBar(Gtk.Box):
 
     @staticmethod
     def _set_accessible_label(widget: Gtk.Widget, text: str) -> None:
-        try:
-            widget.update_property(
-                [Gtk.AccessibleProperty.LABEL], [text]
-            )
-        except (AttributeError, TypeError):
-            pass
+        set_accessible_label(widget, text)
 
     # -- Layout -----------------------------------------------------------
 
