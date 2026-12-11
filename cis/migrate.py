@@ -52,6 +52,16 @@ def _migrate_settings() -> None:
 
 
 def _migrate_cache() -> None:
+    if any(
+        _env_override(name)
+        for name in (
+            "CIS_MODEL_DIR",
+            "FANART_SORT_MODEL_DIR",
+            "CIS_EMBEDDING_DIR",
+            "FANART_SORT_EMBEDDING_DIR",
+        )
+    ):
+        return
     base = _xdg_dir("XDG_CACHE_HOME", ".cache")
     legacy = base / LEGACY_NAME
     new = base / "cis"

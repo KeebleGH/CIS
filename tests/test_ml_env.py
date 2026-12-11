@@ -6,6 +6,11 @@ from pathlib import Path
 from unittest import mock
 
 from cis import ml_env
+import importlib
+
+install_module = importlib.import_module("cis.ml_env.install")
+import cis.ml_env.restart as restart_module
+import cis.ml_env.status as status_module
 
 
 class PathTests(unittest.TestCase):
@@ -166,9 +171,9 @@ class ProbeTests(unittest.TestCase):
     def test_python_ready_uses_import_check(self):
         ready = _ready_status()
         with mock.patch.object(
-            ml_env, "probe", return_value=ready
+            status_module, "probe", return_value=ready
         ), mock.patch.object(
-            ml_env,
+            status_module,
             "_verify_imports",
             side_effect=ml_env.InstallError("broken import"),
         ):
@@ -187,8 +192,8 @@ class ProbeTests(unittest.TestCase):
             missing=(),
         )
         with mock.patch.object(
-            ml_env, "probe", return_value=ready
-        ), mock.patch.object(ml_env, "_verify_imports") as verify:
+            status_module, "probe", return_value=ready
+        ), mock.patch.object(status_module, "_verify_imports") as verify:
             self.assertFalse(ml_env.python_ready())
             verify.assert_not_called()
 
@@ -204,7 +209,7 @@ class ProbeTests(unittest.TestCase):
                 os.environ, {ml_env.ENV_VAR: temp}, clear=False
             ):
                 with mock.patch.object(
-                    ml_env, "probe", return_value=_missing_status()
+                    status_module, "probe", return_value=_missing_status()
                 ):
                     self.assertFalse(
                         ml_env.reexec_if_ready("cis", [])
@@ -215,19 +220,19 @@ class ProbeTests(unittest.TestCase):
             os.environ, {ml_env.REEXEC_VAR: "1"}, clear=False
         ):
             with mock.patch.object(
-                ml_env, "probe", return_value=_missing_status()
+                status_module, "probe", return_value=_missing_status()
             ):
                 self.assertFalse(ml_env.reexec_if_ready("cis", []))
 
     def test_reexec_if_ready_uses_private_env(self):
         with mock.patch.object(
-            ml_env, "probe", return_value=_missing_status()
+            status_module, "probe", return_value=_missing_status()
         ), mock.patch.object(
-            ml_env, "reexec_attempted", return_value=False
+            status_module, "reexec_attempted", return_value=False
         ), mock.patch.object(
-            ml_env, "env_usable_for_host", return_value=True
+            status_module, "env_usable_for_host", return_value=True
         ), mock.patch.object(
-            ml_env, "reexec", side_effect=RuntimeError("exec")
+            restart_module, "reexec", side_effect=RuntimeError("exec")
         ) as reexec:
             with self.assertRaises(RuntimeError):
                 ml_env.reexec_if_ready("cis", ["a"])
@@ -237,11 +242,11 @@ class ProbeTests(unittest.TestCase):
 class EnsureTests(unittest.TestCase):
     def test_auto_disabled_raises_with_hint(self):
         with mock.patch.object(
-            ml_env, "probe", return_value=_missing_status()
+            status_module, "probe", return_value=_missing_status()
         ), mock.patch.object(
-            ml_env, "reexec_attempted", return_value=False
+            status_module, "reexec_attempted", return_value=False
         ), mock.patch.object(
-            ml_env, "env_ready_for_host", return_value=False
+            status_module, "env_ready_for_host", return_value=False
         ):
             with self.assertRaises(ml_env.MissingMlDependency) as ctx:
                 ml_env.ensure_ml(
@@ -251,15 +256,15 @@ class EnsureTests(unittest.TestCase):
 
     def test_auto_install_then_reexec(self):
         with mock.patch.object(
-            ml_env, "probe", return_value=_missing_status()
+            status_module, "probe", return_value=_missing_status()
         ), mock.patch.object(
-            ml_env, "reexec_attempted", return_value=False
+            status_module, "reexec_attempted", return_value=False
         ), mock.patch.object(
-            ml_env, "env_ready_for_host", return_value=False
+            status_module, "env_ready_for_host", return_value=False
         ), mock.patch.object(
-            ml_env, "install"
+            install_module, "install"
         ) as install, mock.patch.object(
-            ml_env, "reexec", side_effect=RuntimeError("exec")
+            restart_module, "reexec", side_effect=RuntimeError("exec")
         ) as reexec:
             with self.assertRaises(RuntimeError):
                 ml_env.ensure_ml(
@@ -270,9 +275,9 @@ class EnsureTests(unittest.TestCase):
 
     def test_reexec_loop_guard_raises(self):
         with mock.patch.object(
-            ml_env, "probe", return_value=_missing_status()
+            status_module, "probe", return_value=_missing_status()
         ), mock.patch.object(
-            ml_env, "reexec_attempted", return_value=True
+            status_module, "reexec_attempted", return_value=True
         ):
             with self.assertRaises(ml_env.MissingMlDependency):
                 ml_env.ensure_ml(
@@ -410,9 +415,9 @@ class VenvRetryTests(unittest.TestCase):
                 )
 
             with mock.patch.object(
-                ml_env, "_has_module", return_value=True
+                status_module, "_has_module", return_value=True
             ), mock.patch.object(
-                ml_env, "_run_quiet", side_effect=fake_run
+                status_module, "_run_quiet", side_effect=fake_run
             ):
                 ml_env._create_venv(
                     env_dir, progress=None, cancel=None
@@ -444,7 +449,7 @@ class DryRunTests(unittest.TestCase):
             marker = root / ml_env.MARKER_NAME
             marker.write_text("untouched", encoding="utf-8")
             with mock.patch.object(
-                ml_env, "env_ready_for_host"
+                status_module, "env_ready_for_host"
             ) as ready:
                 ml_env.install(env_dir=root, dry_run=True)
             ready.assert_not_called()

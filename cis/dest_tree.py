@@ -23,7 +23,7 @@ gi.require_version("Gtk", "4.0")
 
 from gi.repository import Gio
 
-from .source_tree import FolderTreePanel, filter_info
+from .folder_tree import FolderTreePanel, filter_info
 
 
 def _same_path(first: Path, second: Path) -> bool:

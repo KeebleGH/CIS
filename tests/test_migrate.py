@@ -157,6 +157,27 @@ class MigrateTests(unittest.TestCase):
             "current\n",
         )
 
+    def test_model_or_embedding_override_skips_the_cache(self):
+        self.write(self.cache / "fanart-sort" / "models" / "weights.bin", "w")
+        self.write(self.cache / "fanart-sort" / "embeddings" / "vec", "e")
+
+        for name in (
+            "CIS_MODEL_DIR",
+            "FANART_SORT_MODEL_DIR",
+            "CIS_EMBEDDING_DIR",
+            "FANART_SORT_EMBEDDING_DIR",
+        ):
+            with self.subTest(name=name):
+                with mock.patch.dict(
+                    os.environ, {name: str(self.root / "custom")}
+                ):
+                    migrate.migrate_legacy_paths()
+                self.assertTrue(
+                    (self.cache / "fanart-sort" / "models" / "weights.bin")
+                    .is_file()
+                )
+                self.assertFalse((self.cache / "cis").exists())
+
     def test_failed_venv_move_keeps_using_the_legacy_environment(self):
         venv = self.data / "fanart-sort" / "ml-venv"
         (venv / "bin").mkdir(parents=True)
