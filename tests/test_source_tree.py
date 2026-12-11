@@ -328,7 +328,7 @@ class SourceTreeHelperTests(unittest.TestCase):
     def test_unexpandable_home_path_is_reported(self):
         panel = self.panel()
         panel._home = Path("/tmp")
-        panel.path_entry = FakeEntry("~fanart-sort-no-such-user/file")
+        panel.path_entry = FakeEntry("~cis-no-such-user/file")
         errors = []
         panel._on_error = errors.append
         opened = []

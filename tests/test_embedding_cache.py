@@ -485,11 +485,22 @@ class CacheRootTests(unittest.TestCase):
     def test_env_override(self):
         with mock.patch.dict(
             os.environ,
-            {"FANART_SORT_EMBEDDING_DIR": "/tmp/custom-embeddings"},
+            {"CIS_EMBEDDING_DIR": "/tmp/custom-embeddings"},
             clear=False,
         ):
             self.assertEqual(
                 default_cache_root(), Path("/tmp/custom-embeddings")
+            )
+
+    def test_legacy_env_override_is_honoured(self):
+        with mock.patch.dict(
+            os.environ,
+            {"FANART_SORT_EMBEDDING_DIR": "/tmp/legacy-embeddings"},
+            clear=False,
+        ):
+            os.environ.pop("CIS_EMBEDDING_DIR", None)
+            self.assertEqual(
+                default_cache_root(), Path("/tmp/legacy-embeddings")
             )
 
     def test_xdg_cache_home(self):
@@ -497,10 +508,10 @@ class CacheRootTests(unittest.TestCase):
             "XDG_CACHE_HOME": "/tmp/xdg-cache",
         }
         with mock.patch.dict(os.environ, env, clear=False):
-            os.environ.pop("FANART_SORT_EMBEDDING_DIR", None)
+            os.environ.pop("CIS_EMBEDDING_DIR", None)
             self.assertEqual(
                 default_cache_root(),
-                Path("/tmp/xdg-cache/fanart-sort/embeddings"),
+                Path("/tmp/xdg-cache/cis/embeddings"),
             )
 
     def test_relative_xdg_cache_home_is_ignored(self):
@@ -509,10 +520,10 @@ class CacheRootTests(unittest.TestCase):
             "HOME": "/tmp/test-home",
         }
         with mock.patch.dict(os.environ, env, clear=False):
-            os.environ.pop("FANART_SORT_EMBEDDING_DIR", None)
+            os.environ.pop("CIS_EMBEDDING_DIR", None)
             self.assertEqual(
                 default_cache_root(),
-                Path("/tmp/test-home/.cache/fanart-sort/embeddings"),
+                Path("/tmp/test-home/.cache/cis/embeddings"),
             )
 
 

@@ -4282,7 +4282,7 @@ class ClipDialogTests(unittest.TestCase):
             MainWindow._request_cache_stats(window)
             self.assertTrue(started.wait(5))
             self.assertEqual(
-                thread_names, ["fanart-sort-cache-stats"]
+                thread_names, ["cis-cache-stats"]
             )
             release.set()
             self.assertTrue(applied.wait(5))

@@ -17,13 +17,24 @@ class PathTests(unittest.TestCase):
                 ml_env.default_env_dir(), Path.home() / "custom-ml"
             )
 
+    def test_legacy_env_override_is_honoured(self):
+        with mock.patch.dict(
+            os.environ,
+            {"FANART_SORT_ML_ENV": "~/legacy-ml"},
+            clear=False,
+        ):
+            os.environ.pop(ml_env.ENV_VAR, None)
+            self.assertEqual(
+                ml_env.default_env_dir(), Path.home() / "legacy-ml"
+            )
+
     def test_xdg_data_fallback(self):
         with mock.patch.dict(os.environ, {}, clear=False):
             os.environ.pop(ml_env.ENV_VAR, None)
             os.environ.pop("XDG_DATA_HOME", None)
             self.assertEqual(
                 ml_env.default_env_dir(),
-                Path.home() / ".local" / "share" / "fanart-sort" / "ml-venv",
+                Path.home() / ".local" / "share" / "cis" / "ml-venv",
             )
 
     def test_env_python(self):

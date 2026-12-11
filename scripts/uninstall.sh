@@ -33,10 +33,14 @@ icon_id=io.github.KeebleGH.CIS
 launcher=$bin_dir/cis
 desktop_file=$apps_dir/$icon_id.desktop
 
-venv=$(normalize_path "${FANART_SORT_ML_ENV:-$data_home/fanart-sort/ml-venv}")
-cache=$(normalize_path "$cache_home/fanart-sort")
-models=$(normalize_path "${FANART_SORT_MODEL_DIR:-$cache/models}")
-embeddings=$(normalize_path "${FANART_SORT_EMBEDDING_DIR:-$cache/embeddings}")
+venv=$(normalize_path "${CIS_ML_ENV:-${FANART_SORT_ML_ENV:-$data_home/cis/ml-venv}}")
+cache=$(normalize_path "$cache_home/cis")
+models=$(normalize_path "${CIS_MODEL_DIR:-${FANART_SORT_MODEL_DIR:-$cache/models}}")
+embeddings=$(normalize_path \
+    "${CIS_EMBEDDING_DIR:-${FANART_SORT_EMBEDDING_DIR:-$cache/embeddings}}")
+legacy_venv=$(normalize_path "$data_home/fanart-sort/ml-venv")
+legacy_cache=$(normalize_path "$cache_home/fanart-sort")
+legacy_models=$(normalize_path "$legacy_cache/models")
 
 yes=0
 dry_run=0
@@ -151,14 +155,27 @@ target_is_kept() {
         if path_within "$_target" "$cache" || path_within "$cache" "$_target"; then
             return 0
         fi
+        if path_within "$_target" "$legacy_cache" || \
+                path_within "$legacy_cache" "$_target"; then
+            return 0
+        fi
     fi
     if [ "$keep_models" = 1 ]; then
-        if path_within "$_target" "$models" || path_within "$models" "$_target"; then
+        if path_within "$_target" "$models" || \
+                path_within "$models" "$_target"; then
+            return 0
+        fi
+        if path_within "$_target" "$legacy_models" || \
+                path_within "$legacy_models" "$_target"; then
             return 0
         fi
     fi
     if [ "$keep_venv" = 1 ]; then
         if path_within "$_target" "$venv" || path_within "$venv" "$_target"; then
+            return 0
+        fi
+        if path_within "$_target" "$legacy_venv" || \
+                path_within "$legacy_venv" "$_target"; then
             return 0
         fi
     fi
@@ -192,18 +209,19 @@ add_target() {
 }
 
 add_cache_targets() {
-    if [ ! -d "$cache" ] || [ -L "$cache" ]; then
-        add_target "cache" "$cache"
+    _cache_dir=$1
+    if [ ! -d "$_cache_dir" ] || [ -L "$_cache_dir" ]; then
+        add_target "cache" "$_cache_dir"
         return 0
     fi
     _found=0
-    for entry in "$cache"/* "$cache"/.[!.]* "$cache"/..?*; do
+    for entry in "$_cache_dir"/* "$_cache_dir"/.[!.]* "$_cache_dir"/..?*; do
         [ -e "$entry" ] || [ -L "$entry" ] || continue
         _found=1
         add_target "cache" "$entry"
     done
     if [ "$_found" = 0 ]; then
-        add_target "cache" "$cache"
+        add_target "cache" "$_cache_dir"
     fi
 }
 
@@ -312,10 +330,12 @@ add_target "metadata" "$data_home/cis/installed.json"
 
 if [ "$keep_venv" = 0 ]; then
     add_target "ml-venv" "$venv"
+    add_target "ml-venv" "$legacy_venv"
 fi
 
 if [ "$keep_cache" = 0 ]; then
-    add_cache_targets
+    add_cache_targets "$cache"
+    add_cache_targets "$legacy_cache"
     # Catch model and embedding stores that live outside the cache; targets
     # inside the cache are already covered above.
     case $models in
@@ -390,6 +410,9 @@ if safe_remove_target "$data_home/cis"; then
 fi
 if safe_remove_target "$cache_home/cis"; then
     rmdir -- "$cache_home/cis" 2>/dev/null || true
+fi
+if [ "$keep_cache" = 0 ] && safe_remove_target "$legacy_cache"; then
+    rmdir -- "$legacy_cache" 2>/dev/null || true
 fi
 
 case $apps_dir in

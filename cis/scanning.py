@@ -180,7 +180,7 @@ class _ScanJob:
 
         self.cancel_event = threading.Event()
         self.thread = threading.Thread(
-            target=self._run, name="fanart-sort-scan", daemon=True
+            target=self._run, name="cis-scan", daemon=True
         )
         self._lock = threading.Lock()
 

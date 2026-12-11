@@ -1269,7 +1269,7 @@ class MainWindow(Adw.ApplicationWindow):
 
         threading.Thread(
             target=worker,
-            name="fanart-sort-cache-stats",
+            name="cis-cache-stats",
             daemon=True,
         ).start()
 
@@ -3083,7 +3083,7 @@ class MainWindow(Adw.ApplicationWindow):
 
         threading.Thread(
             target=runner,
-            name="fanart-sort-clip-maintenance",
+            name="cis-clip-maintenance",
             daemon=True,
         ).start()
 

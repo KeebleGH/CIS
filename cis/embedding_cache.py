@@ -43,7 +43,9 @@ def default_cache_root() -> Path:
     Per the XDG base-directory spec a relative ``XDG_CACHE_HOME`` is ignored.
     """
 
-    override = os.environ.get("FANART_SORT_EMBEDDING_DIR")
+    override = os.environ.get("CIS_EMBEDDING_DIR")
+    if override is None:
+        override = os.environ.get("FANART_SORT_EMBEDDING_DIR")
     if override:
         return Path(override).expanduser()
     cache_home = os.environ.get("XDG_CACHE_HOME")
@@ -54,7 +56,7 @@ def default_cache_root() -> Path:
             base = candidate
     if base is None:
         base = Path.home() / ".cache"
-    return base / "fanart-sort" / "embeddings"
+    return base / "cis" / "embeddings"
 
 
 @dataclass(frozen=True, slots=True)

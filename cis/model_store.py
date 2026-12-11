@@ -1,7 +1,7 @@
 """Download, verify, install and remove the models in the catalog.
 
-Models live under ``~/.cache/fanart-sort/models`` by default (override with
-``FANART_SORT_MODEL_DIR``).  Every file is downloaded from a pinned Hugging
+Models live under ``~/.cache/cis/models`` by default (override with
+``CIS_MODEL_DIR``).  Every file is downloaded from a pinned Hugging
 Face revision, checked against its SHA-256 hash, and only then moved into
 place.  Interrupted downloads keep a ``.part`` file and resume on the next run.
 """
@@ -22,7 +22,7 @@ from typing import Callable
 from .core import VERSION
 from .model_catalog import ModelFile, ModelSpec, human_size, resolve_url
 
-USER_AGENT = f"fanart-sort/{VERSION}"
+USER_AGENT = f"cis/{VERSION}"
 CHUNK_SIZE = 1024 * 1024
 
 
@@ -73,12 +73,14 @@ VerifyCallback = Callable[[ModelFile, int, int], None]
 def default_model_root() -> Path:
     """Return the model cache directory, honouring XDG and the env override."""
 
-    override = os.environ.get("FANART_SORT_MODEL_DIR")
+    override = os.environ.get("CIS_MODEL_DIR")
+    if override is None:
+        override = os.environ.get("FANART_SORT_MODEL_DIR")
     if override:
         return Path(override).expanduser()
     cache_home = os.environ.get("XDG_CACHE_HOME")
     base = Path(cache_home).expanduser() if cache_home else Path.home() / ".cache"
-    return base / "fanart-sort" / "models"
+    return base / "cis" / "models"
 
 
 class ModelStore:

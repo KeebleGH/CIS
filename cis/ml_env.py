@@ -31,9 +31,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Mapping, NoReturn, Sequence
 
-ENV_VAR = "FANART_SORT_ML_ENV"
-AUTO_VAR = "FANART_SORT_ML_AUTO_INSTALL"
-REEXEC_VAR = "FANART_SORT_ML_REEXEC"
+ENV_VAR = "CIS_ML_ENV"
+AUTO_VAR = "CIS_ML_AUTO_INSTALL"
+REEXEC_VAR = "CIS_ML_REEXEC"
 MARKER_NAME = ".cis-ml-ready.json"
 
 REQUIREMENTS = (
@@ -124,8 +124,17 @@ def _xdg_dir(variable: str, fallback: str) -> Path:
     return Path.home() / fallback
 
 
+def _env_value(variable: str, legacy: str) -> str | None:
+    """Read *variable*, falling back to its legacy name."""
+
+    value = os.environ.get(variable)
+    if value is None:
+        value = os.environ.get(legacy)
+    return value
+
+
 def cache_root() -> Path:
-    return _xdg_dir("XDG_CACHE_HOME", ".cache") / "fanart-sort"
+    return _xdg_dir("XDG_CACHE_HOME", ".cache") / "cis"
 
 
 def bootstrap_dir() -> Path:
@@ -137,10 +146,10 @@ def log_path() -> Path:
 
 
 def default_env_dir() -> Path:
-    override = os.environ.get(ENV_VAR)
+    override = _env_value(ENV_VAR, "FANART_SORT_ML_ENV")
     if override:
         return Path(override).expanduser()
-    return _xdg_dir("XDG_DATA_HOME", ".local/share") / "fanart-sort" / "ml-venv"
+    return _xdg_dir("XDG_DATA_HOME", ".local/share") / "cis" / "ml-venv"
 
 
 def env_python(env_dir: Path | None = None) -> Path:
@@ -450,14 +459,14 @@ def env_usable_for_host(
 
 
 def auto_install_enabled() -> bool:
-    value = os.environ.get(AUTO_VAR)
+    value = _env_value(AUTO_VAR, "FANART_SORT_ML_AUTO_INSTALL")
     if value is None:
         return True
     return value.strip().lower() not in ("0", "false", "no", "off", "never")
 
 
 def reexec_attempted() -> bool:
-    return os.environ.get(REEXEC_VAR) == "1"
+    return _env_value(REEXEC_VAR, "FANART_SORT_ML_REEXEC") == "1"
 
 
 def _read_os_release(path: Path | None = None) -> dict[str, str]:
@@ -1224,7 +1233,7 @@ def _prepare_environment(
             return
         raise InstallError(
             f"{env_dir} exists but is not a virtual environment; "
-            "move it away or set FANART_SORT_ML_ENV to another path"
+            "move it away or set CIS_ML_ENV to another path"
         )
 
     app_managed = marker_path(env_dir).is_file()
@@ -1241,7 +1250,7 @@ def _prepare_environment(
             return
         raise InstallError(
             f"{env_dir} is a virtual environment but its Python is missing; "
-            "remove it or choose another FANART_SORT_ML_ENV path"
+            "remove it or choose another CIS_ML_ENV path"
         )
     version_mismatch = status.version != sys.version_info[:2]
 
@@ -1251,7 +1260,7 @@ def _prepare_environment(
             f"{'.'.join(str(part) for part in status.version)} but this "
             f"process uses {sys.version_info.major}."
             f"{sys.version_info.minor}; remove it or choose another "
-            "FANART_SORT_ML_ENV path"
+            "CIS_ML_ENV path"
         )
 
     if force or app_managed or default or version_mismatch:

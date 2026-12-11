@@ -49,7 +49,7 @@ def default_settings_path() -> Path:
             base = candidate
     if base is None:
         base = Path.home() / ".config"
-    return base / "fanart-sort" / "settings.json"
+    return base / "cis" / "settings.json"
 
 
 def _resolved_path(path: Path | None) -> Path:

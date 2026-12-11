@@ -109,6 +109,19 @@ a git clone checked out on a branch with an upstream; a pull can still abort if
 an incoming file would overwrite an untracked one. (`git pull &&
 ./scripts/install.sh` also works.)
 
+## Migrating from Fanart Sorter
+
+CIS keeps your existing data. On first launch it moves the old settings
+(`~/.config/fanart-sort/settings.json`), CLIP model files, embedding cache and
+private ML environment (`~/.local/share/fanart-sort/ml-venv`) to the new
+`~/.config/cis`, `~/.cache/cis` and `~/.local/share/cis` locations. Existing
+CIS files are never overwritten; anything that cannot be moved is left where it
+was.
+
+The installer removes the old launcher, application-menu entry and icons, and
+carries the install metadata over to `~/.local/share/cis/installed.json`.
+Uninstalling CIS cleans up both the old and the new locations.
+
 ## Keyboard shortcuts
 
 | Shortcut | Action |

@@ -23,7 +23,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import ml_env
+from . import migrate, ml_env
 from .core import find_folders, find_images
 from .model_catalog import (
     MODEL_CATALOG,
@@ -713,7 +713,7 @@ def cmd_similar(args: argparse.Namespace) -> int:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="python3 -m cis.model_cli",
-        description="Manage and try fanart-sort's image-recognition models.",
+        description="Manage and try CIS's image-recognition models.",
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -826,6 +826,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    migrate.migrate_legacy_paths()
     raw = list(sys.argv[1:] if argv is None else argv)
     args = build_parser().parse_args(raw)
 

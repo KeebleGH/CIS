@@ -337,7 +337,7 @@ class SuggestionController:
             thread = threading.Thread(
                 target=self._download_worker,
                 args=(event,),
-                name="fanart-sort-clip-download",
+                name="cis-clip-download",
                 daemon=True,
             )
             self._download_thread = thread
@@ -440,7 +440,7 @@ class SuggestionController:
         cleanup = threading.Thread(
             target=self._dispose,
             args=(engine, embedder),
-            name="fanart-sort-clip-cleanup",
+            name="cis-clip-cleanup",
             daemon=True,
         )
         cleanup.start()
@@ -888,7 +888,7 @@ class SuggestionController:
                     return False
                 thread = threading.Thread(
                     target=self._load_worker,
-                    name="fanart-sort-clip-load",
+                    name="cis-clip-load",
                     daemon=True,
                 )
                 self._load_thread = thread

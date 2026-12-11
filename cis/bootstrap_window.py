@@ -138,7 +138,7 @@ class BootstrapWindow(Adw.ApplicationWindow):
         self.skip_button.set_sensitive(True)
         self._start_pulse()
         self._thread = threading.Thread(
-            target=self._worker, name="fanart-sort-ml-setup", daemon=True
+            target=self._worker, name="cis-ml-setup", daemon=True
         )
         self._thread.start()
 

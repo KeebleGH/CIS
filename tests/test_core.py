@@ -592,7 +592,7 @@ class ResolvePathInputTests(unittest.TestCase):
     def test_unknown_user_is_reported_as_a_value_error(self):
         with self.assertRaises(ValueError):
             resolve_path_input(
-                "~fanart-sort-no-such-user/file", Path("/tmp")
+                "~cis-no-such-user/file", Path("/tmp")
             )
 
 

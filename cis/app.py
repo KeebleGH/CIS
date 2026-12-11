@@ -12,7 +12,7 @@ gi.require_version("Adw", "1")
 
 from gi.repository import Adw, Gio, GLib, Gtk
 
-from . import ml_env
+from . import migrate, ml_env
 from .bootstrap_window import BootstrapWindow
 from .core import APP_DISPLAY_NAME, APP_ID, APP_NAME
 from .window import MainWindow
@@ -117,6 +117,7 @@ class CisApplication(Adw.Application):
 
 
 def main(argv: list[str] | None = None) -> int:
+    migrate.migrate_legacy_paths()
     args = list(sys.argv[1:] if argv is None else argv)
     folder: Path | None = None
     if args and not args[0].startswith("-"):
