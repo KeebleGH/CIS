@@ -254,7 +254,7 @@ class BootstrapWindow(Adw.ApplicationWindow):
         else:
             self._skip(
                 "CLIP suggestions are unavailable; run "
-                "`python3 -m fanartsort.model_cli setup` later. "
+                "`python3 -m cis.model_cli setup` later. "
                 "Manual sorting still works."
             )
 

@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from fanartsort.preferences import (
+from cis.preferences import (
     Settings,
     default_settings_path,
     load_settings,
@@ -279,7 +279,7 @@ class SettingsTests(unittest.TestCase):
         save_settings(Settings(), self.path)
 
         with mock.patch(
-            "fanartsort.preferences.os.replace",
+            "cis.preferences.os.replace",
             side_effect=OSError("read-only file system"),
         ):
             with self.assertRaises(OSError):

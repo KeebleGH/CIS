@@ -6,8 +6,8 @@ import unittest
 from dataclasses import replace
 from pathlib import Path
 
-from fanartsort.model_catalog import CLIP_VIT_B32, ModelFile
-from fanartsort.model_store import (
+from cis.model_catalog import CLIP_VIT_B32, ModelFile
+from cis.model_store import (
     DownloadCancelled,
     ModelIntegrityError,
     ModelStore,

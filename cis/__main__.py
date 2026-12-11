@@ -1,4 +1,4 @@
-"""Allow ``python -m fanartsort``."""
+"""Allow ``python -m cis``."""
 
 from .app import main
 

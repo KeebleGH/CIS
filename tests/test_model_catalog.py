@@ -1,6 +1,6 @@
 import unittest
 
-from fanartsort.model_catalog import (
+from cis.model_catalog import (
     CLIP_VIT_B32,
     MODEL_CATALOG,
     default_embedder,

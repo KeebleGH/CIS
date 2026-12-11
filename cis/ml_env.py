@@ -34,7 +34,7 @@ from typing import Any, Callable, Mapping, NoReturn, Sequence
 ENV_VAR = "FANART_SORT_ML_ENV"
 AUTO_VAR = "FANART_SORT_ML_AUTO_INSTALL"
 REEXEC_VAR = "FANART_SORT_ML_REEXEC"
-MARKER_NAME = ".fanartsort-ml-ready.json"
+MARKER_NAME = ".cis-ml-ready.json"
 
 REQUIREMENTS = (
     "numpy>=1.26",
@@ -495,7 +495,7 @@ def arch_install_command() -> str:
 
 
 def install_hint(path: Path | None = None) -> str:
-    lines = ["Run: python3 -m fanartsort.model_cli setup"]
+    lines = ["Run: python3 -m cis.model_cli setup"]
     if is_arch(path):
         lines.append(
             "On Arch Linux you can instead install: " + arch_install_command()
@@ -1399,7 +1399,7 @@ def reexec(module: str, argv: Sequence[str]) -> NoReturn:
     if not python.is_file():
         raise MlEnvError(f"private ML environment is missing: {root}")
 
-    if module == "fanartsort":
+    if module == "cis":
         try:
             gtk_ok, detail = _can_import_gtk(python)
         except InstallError as exc:

@@ -2,15 +2,15 @@
 
 Examples::
 
-    python3 -m fanartsort.model_cli list
-    python3 -m fanartsort.model_cli doctor
-    python3 -m fanartsort.model_cli setup
-    python3 -m fanartsort.model_cli download defaults
-    python3 -m fanartsort.model_cli download clip-vit-b32
-    python3 -m fanartsort.model_cli verify clip-vit-b32
-    python3 -m fanartsort.model_cli embed fanart.jpg
-    python3 -m fanartsort.model_cli similar a.jpg b.jpg
-    python3 -m fanartsort.model_cli recommend fanart.jpg --root ~/Pictures/haikyuu
+    python3 -m cis.model_cli list
+    python3 -m cis.model_cli doctor
+    python3 -m cis.model_cli setup
+    python3 -m cis.model_cli download defaults
+    python3 -m cis.model_cli download clip-vit-b32
+    python3 -m cis.model_cli verify clip-vit-b32
+    python3 -m cis.model_cli embed fanart.jpg
+    python3 -m cis.model_cli similar a.jpg b.jpg
+    python3 -m cis.model_cli recommend fanart.jpg --root ~/Pictures/haikyuu
 
 The app's suggestions panel uses the same catalog/store/inference modules.
 """
@@ -156,7 +156,7 @@ def cmd_download(args: argparse.Namespace) -> int:
                     for problem in problems:
                         print(f"  {problem}", file=sys.stderr)
                     print(
-                        f"  remove it with: python3 -m fanartsort.model_cli "
+                        f"  remove it with: python3 -m cis.model_cli "
                         f"remove {spec.id} -y",
                         file=sys.stderr,
                     )
@@ -368,7 +368,7 @@ def cmd_setup(args: argparse.Namespace) -> int:
             print(f"  {line}")
     print()
     print(
-        "Next: python3 -m fanartsort.model_cli download defaults"
+        "Next: python3 -m cis.model_cli download defaults"
     )
     return 0
 
@@ -393,7 +393,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         recommendation = (
             "Run this to prepare the private environment now, or let the "
             "app/CLI install it automatically on first use:\n"
-            "  python3 -m fanartsort.model_cli setup"
+            "  python3 -m cis.model_cli setup"
         )
     else:
         recommendation = (
@@ -475,7 +475,7 @@ def _load_embedder(args: argparse.Namespace, *, ensure: bool = False):
     if not store.is_installed(spec):
         raise ModelStoreError(
             f"{spec.id} is not installed. Run: "
-            f"python3 -m fanartsort.model_cli download {spec.id}"
+            f"python3 -m cis.model_cli download {spec.id}"
         )
     return ImageEmbedder(
         store.model_dir(spec),
@@ -712,7 +712,7 @@ def cmd_similar(args: argparse.Namespace) -> int:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="python3 -m fanartsort.model_cli",
+        prog="python3 -m cis.model_cli",
         description="Manage and try fanart-sort's image-recognition models.",
     )
     sub = parser.add_subparsers(dest="command", required=True)
@@ -832,7 +832,7 @@ def main(argv: list[str] | None = None) -> int:
     if getattr(args, "needs_ml", False):
         try:
             ml_env.ensure_ml(
-                module="fanartsort.model_cli",
+                module="cis.model_cli",
                 argv=raw,
                 auto=ml_env.auto_install_enabled(),
                 progress=_install_stage_printer(),

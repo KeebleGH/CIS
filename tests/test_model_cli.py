@@ -12,7 +12,7 @@ try:
 except ImportError:  # pragma: no cover - optional dependency
     np = None  # type: ignore[assignment]
 
-from fanartsort import model_cli
+from cis import model_cli
 
 
 class ParserTests(unittest.TestCase):
@@ -166,7 +166,7 @@ class RecommendCommandTests(unittest.TestCase):
         with mock.patch.object(
             model_cli, "_load_embedder", return_value=FakeEmbedder()
         ), mock.patch(
-            "fanartsort.scanning.ScanEngine", FakeScanEngine
+            "cis.scanning.ScanEngine", FakeScanEngine
         ), redirect_stdout(stdout), redirect_stderr(stderr):
             code = model_cli.cmd_recommend(args)
         return code, stdout.getvalue(), stderr.getvalue()

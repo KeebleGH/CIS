@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from fanartsort import ml_env
+from cis import ml_env
 
 
 class PathTests(unittest.TestCase):
@@ -196,7 +196,7 @@ class ProbeTests(unittest.TestCase):
                     ml_env, "probe", return_value=_missing_status()
                 ):
                     self.assertFalse(
-                        ml_env.reexec_if_ready("fanartsort", [])
+                        ml_env.reexec_if_ready("cis", [])
                     )
 
     def test_reexec_loop_guard(self):
@@ -206,7 +206,7 @@ class ProbeTests(unittest.TestCase):
             with mock.patch.object(
                 ml_env, "probe", return_value=_missing_status()
             ):
-                self.assertFalse(ml_env.reexec_if_ready("fanartsort", []))
+                self.assertFalse(ml_env.reexec_if_ready("cis", []))
 
     def test_reexec_if_ready_uses_private_env(self):
         with mock.patch.object(
@@ -219,8 +219,8 @@ class ProbeTests(unittest.TestCase):
             ml_env, "reexec", side_effect=RuntimeError("exec")
         ) as reexec:
             with self.assertRaises(RuntimeError):
-                ml_env.reexec_if_ready("fanartsort", ["a"])
-            reexec.assert_called_once_with("fanartsort", ["a"])
+                ml_env.reexec_if_ready("cis", ["a"])
+            reexec.assert_called_once_with("cis", ["a"])
 
 
 class EnsureTests(unittest.TestCase):
@@ -234,7 +234,7 @@ class EnsureTests(unittest.TestCase):
         ):
             with self.assertRaises(ml_env.MissingMlDependency) as ctx:
                 ml_env.ensure_ml(
-                    module="fanartsort.model_cli", argv=[], auto=False
+                    module="cis.model_cli", argv=[], auto=False
                 )
             self.assertIn("model_cli setup", str(ctx.exception))
 
@@ -252,10 +252,10 @@ class EnsureTests(unittest.TestCase):
         ) as reexec:
             with self.assertRaises(RuntimeError):
                 ml_env.ensure_ml(
-                    module="fanartsort.model_cli", argv=["x"], auto=True
+                    module="cis.model_cli", argv=["x"], auto=True
                 )
             install.assert_called_once()
-            reexec.assert_called_once_with("fanartsort.model_cli", ["x"])
+            reexec.assert_called_once_with("cis.model_cli", ["x"])
 
     def test_reexec_loop_guard_raises(self):
         with mock.patch.object(
@@ -265,7 +265,7 @@ class EnsureTests(unittest.TestCase):
         ):
             with self.assertRaises(ml_env.MissingMlDependency):
                 ml_env.ensure_ml(
-                    module="fanartsort.model_cli", argv=[], auto=True
+                    module="cis.model_cli", argv=[], auto=True
                 )
 
 

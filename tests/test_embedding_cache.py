@@ -11,7 +11,7 @@ try:
 except ImportError:  # pragma: no cover - optional dependency
     np = None  # type: ignore[assignment]
 
-from fanartsort.embedding_cache import (
+from cis.embedding_cache import (
     CacheStats,
     EmbeddingCache,
     default_cache_root,

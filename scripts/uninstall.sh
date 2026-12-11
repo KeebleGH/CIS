@@ -91,7 +91,7 @@ case $HOME in
 esac
 
 if [ "$force" = 0 ] && command -v pgrep >/dev/null 2>&1; then
-    if pgrep -u "$(id -u)" -f 'python[0-9.]* -m fanartsort' \
+    if pgrep -u "$(id -u)" -f 'python[0-9.]* -m cis' \
             >/dev/null 2>&1; then
         warn "Fanart Sorter appears to be running; close it first (or use --force)."
         exit 1
@@ -270,7 +270,7 @@ launcher_is_ours() {
     fi
     [ -f "$target" ] || return 1
     grep -q 'fanart-sort launcher' "$target" 2>/dev/null || return 1
-    grep -q 'python3 -m fanartsort' "$target" 2>/dev/null
+    grep -q 'python3 -m cis' "$target" 2>/dev/null
 }
 
 if launcher_is_ours; then

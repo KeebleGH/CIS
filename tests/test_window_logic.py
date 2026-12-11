@@ -19,15 +19,15 @@ try:
     gi.require_version("Gtk", "4.0")
     gi.require_version("Adw", "1")
     from gi.repository import Gdk, Gio, GLib
-    import fanartsort.window as window_module
-    from fanartsort.window import MainWindow
+    import cis.window as window_module
+    from cis.window import MainWindow
 except (ImportError, ValueError):  # pragma: no cover - GTK is optional
     window_module = None  # type: ignore[assignment]
     MainWindow = None  # type: ignore[assignment]
 
-from fanartsort.core import MoveRecord, find_images, resolve_path
-from fanartsort.preferences import Settings
-from fanartsort.suggestions import (
+from cis.core import MoveRecord, find_images, resolve_path
+from cis.preferences import Settings
+from cis.suggestions import (
     PHASE_ERROR,
     PHASE_LOADING_MODEL,
     PHASE_MODEL_MISSING,

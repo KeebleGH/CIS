@@ -16,7 +16,7 @@ from typing import Callable
 
 APP_NAME = "fanart-sort"
 APP_DISPLAY_NAME = "Fanart Sorter"
-APP_ID = "io.github.fanartsort.FanartSorter"
+APP_ID = "io.github.cis.FanartSorter"
 VERSION = "0.6.0"
 
 IMAGE_EXTS = frozenset(

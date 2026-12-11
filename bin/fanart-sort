@@ -31,4 +31,4 @@ root=$(CDPATH= cd -- "$(dirname -- "$self")/.." && pwd)
 PYTHONPATH=$root${PYTHONPATH:+:$PYTHONPATH}
 export PYTHONPATH
 
-exec python3 -m fanartsort "$@"
+exec python3 -m cis "$@"

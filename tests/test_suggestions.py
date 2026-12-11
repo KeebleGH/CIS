@@ -8,9 +8,9 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-import fanartsort.suggestions as suggestions_module
-from fanartsort.model_store import DownloadCancelled
-from fanartsort.suggestions import (
+import cis.suggestions as suggestions_module
+from cis.model_store import DownloadCancelled
+from cis.suggestions import (
     PHASE_ERROR,
     PHASE_LOADING_MODEL,
     PHASE_MODEL_MISSING,
@@ -1790,7 +1790,7 @@ class Blocker(importlib.abc.MetaPathFinder):
         return None
 
 sys.meta_path.insert(0, Blocker())
-import fanartsort.suggestions as suggestions
+import cis.suggestions as suggestions
 assert suggestions.PHASE_READY == "ready"
 print("ok")
 """
@@ -1819,8 +1819,8 @@ class Blocker(importlib.abc.MetaPathFinder):
         return None
 
 sys.meta_path.insert(0, Blocker())
-from fanartsort.embedding_cache import EmbeddingCache
-from fanartsort.suggestions import SuggestionController
+from cis.embedding_cache import EmbeddingCache
+from cis.suggestions import SuggestionController
 
 cache = EmbeddingCache(Path("/tmp/fanart-sort-no-numpy"))
 assert cache.stats().entries == 0

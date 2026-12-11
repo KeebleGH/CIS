@@ -40,7 +40,7 @@ die() { warn "$*"; exit 1; }
 
 read_version() {
     _version=$(sed -n 's/^VERSION = "\([^"]*\)".*/\1/p' \
-        "$repo/fanartsort/core.py" 2>/dev/null || true)
+        "$repo/cis/core.py" 2>/dev/null || true)
     [ -n "$_version" ] || _version=unknown
     printf '%s\n' "$_version"
 }
@@ -158,7 +158,7 @@ if [ -e "$launcher_link" ] || [ -L "$launcher_link" ]; then
         esac
     elif [ -f "$launcher_link" ] && \
             grep -q 'fanart-sort launcher' "$launcher_link" 2>/dev/null && \
-            grep -q 'python3 -m fanartsort' "$launcher_link" 2>/dev/null; then
+            grep -q 'python3 -m cis' "$launcher_link" 2>/dev/null; then
         :
     else
         die "$launcher_link already exists; move it away before installing"

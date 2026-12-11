@@ -1,8 +1,8 @@
 """GTK-free controller for the CLIP folder suggestions.
 
 The module deliberately avoids heavy imports at import time.  ``numpy``,
-``Pillow``, ``onnxruntime``, ``fanartsort.scanning`` and
-``fanartsort.embedding_cache`` are only imported when a model actually has to
+``Pillow``, ``onnxruntime``, ``cis.scanning`` and
+``cis.embedding_cache`` are only imported when a model actually has to
 be loaded or a scan has to be started.  The GTK app can therefore import this
 module and show a setup hint even when the optional ML runtime is missing.
 

@@ -11,13 +11,13 @@ except ImportError:  # pragma: no cover - optional dependencies
     np = None  # type: ignore[assignment]
     Image = None  # type: ignore[assignment]
 
-from fanartsort.inference import (
+from cis.inference import (
     ImageEmbedder,
     InferenceError,
     ModelOutputError,
     cosine_similarity,
 )
-from fanartsort.model_catalog import CLIP_VIT_B32, ModelFile
+from cis.model_catalog import CLIP_VIT_B32, ModelFile
 
 
 class FakeIO:

@@ -59,7 +59,7 @@ class FanartSortApplication(Adw.Application):
         if ml_env.reexec_attempted():
             self._open_main_window(
                 "CLIP suggestions are still unavailable after setup. "
-                "Run `python3 -m fanartsort.model_cli setup` to retry. "
+                "Run `python3 -m cis.model_cli setup` to retry. "
                 "Manual sorting still works."
             )
             return
@@ -79,7 +79,7 @@ class FanartSortApplication(Adw.Application):
 
         self._open_main_window(
             "CLIP suggestions are not installed. Run "
-            "`python3 -m fanartsort.model_cli setup` to enable them. "
+            "`python3 -m cis.model_cli setup` to enable them. "
             "Manual sorting still works."
         )
 
@@ -124,7 +124,7 @@ def main(argv: list[str] | None = None) -> int:
 
     startup_error: str | None = None
     try:
-        if ml_env.reexec_if_ready("fanartsort", args):
+        if ml_env.reexec_if_ready("cis", args):
             return 0
     except ml_env.MlEnvError as exc:
         startup_error = str(exc)
@@ -134,7 +134,7 @@ def main(argv: list[str] | None = None) -> int:
     code = app.run([sys.argv[0]])
     if app.restart_pending:
         try:
-            ml_env.reexec("fanartsort", args)
+            ml_env.reexec("cis", args)
         except ml_env.MlEnvError as exc:
             ml_env.log(f"app restart failed: {exc}")
             print(f"fanart-sort: {exc}", file=sys.stderr)

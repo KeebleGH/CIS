@@ -14,7 +14,7 @@ from types import SimpleNamespace
 import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-ICON_ID = "io.github.fanartsort.FanartSorter"
+ICON_ID = "io.github.cis.FanartSorter"
 ICON_FILES = (
     (
         "data/icons/hicolor/scalable/apps/" + ICON_ID + ".svg",
@@ -101,7 +101,7 @@ def install_paths(tmp_path: Path) -> tuple[Path, Path, Path]:
 
 
 def source_version(repo: Path) -> str:
-    text = (repo / "fanartsort" / "core.py").read_text(encoding="utf-8")
+    text = (repo / "cis" / "core.py").read_text(encoding="utf-8")
     match = re.search(r'^VERSION = "([^"]*)"', text, re.MULTILINE)
     assert match is not None
     return match.group(1)
@@ -161,7 +161,7 @@ def make_skeleton(root: Path, version: str = "0.6.0") -> None:
     copy_skeleton_file(root, "packaging/fanart-sort.desktop.in")
     for source, _ in ICON_FILES:
         copy_skeleton_file(root, source)
-    core = root / "fanartsort" / "core.py"
+    core = root / "cis" / "core.py"
     core.parent.mkdir(parents=True, exist_ok=True)
     core.write_text(f'VERSION = "{version}"\n', encoding="utf-8")
 
@@ -192,10 +192,10 @@ def push_new_version(
 ) -> str:
     updater = tmp_path / f"updater-{version}"
     git(tmp_path, "clone", str(repo.bare), str(updater))
-    (updater / "fanartsort" / "core.py").write_text(
+    (updater / "cis" / "core.py").write_text(
         f'VERSION = "{version}"\n', encoding="utf-8"
     )
-    git(updater, "add", "fanartsort/core.py")
+    git(updater, "add", "cis/core.py")
     git(updater, "commit", "-m", f"Release {version}")
     git(updater, "push", "origin", repo.branch)
     return git(updater, "rev-parse", "--short", "HEAD").stdout.strip()
@@ -302,7 +302,7 @@ def test_update_refuses_tracked_local_modifications(tmp_path: Path) -> None:
 
     push_new_version(repo, tmp_path)
 
-    core = repo.work / "fanartsort" / "core.py"
+    core = repo.work / "cis" / "core.py"
     core.write_text(
         core.read_text(encoding="utf-8") + "# local edit\n", encoding="utf-8"
     )
@@ -431,9 +431,9 @@ def test_update_refuses_non_fast_forward(tmp_path: Path) -> None:
     metadata_before = metadata.read_bytes()
 
     push_new_version(repo, tmp_path)
-    core = repo.work / "fanartsort" / "core.py"
+    core = repo.work / "cis" / "core.py"
     core.write_text('VERSION = "0.6.1-local"\n', encoding="utf-8")
-    git(repo.work, "add", "fanartsort/core.py")
+    git(repo.work, "add", "cis/core.py")
     git(repo.work, "commit", "-m", "Local work")
     commit_before = short_commit(repo.work)
 

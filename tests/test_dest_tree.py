@@ -16,8 +16,8 @@ try:
     gi.require_version("Gtk", "4.0")
     from gi.repository import Gio, Gtk
 
-    from fanartsort.dest_tree import DestTreePanel
-    from fanartsort.source_tree import (
+    from cis.dest_tree import DestTreePanel
+    from cis.source_tree import (
         FolderTreePanel,
         _REVEAL_MAX_ATTEMPTS,
     )
@@ -729,7 +729,7 @@ class DestTreeExpansionTests(unittest.TestCase):
                 return 1
 
             with mock.patch(
-                "fanartsort.source_tree.GLib.timeout_add",
+                "cis.source_tree.GLib.timeout_add",
                 side_effect=timeout_add,
             ):
                 panel._restore_step(3, sub, ("Art", "Sub"), 0, 0, [])
@@ -768,7 +768,7 @@ class DestTreeExpansionTests(unittest.TestCase):
                 return 1
 
             with mock.patch(
-                "fanartsort.source_tree.GLib.timeout_add",
+                "cis.source_tree.GLib.timeout_add",
                 side_effect=timeout_add,
             ):
                 panel._restore_step(
@@ -827,7 +827,7 @@ class DestTreeExpansionTests(unittest.TestCase):
                 return len(scheduled)
 
             with mock.patch(
-                "fanartsort.source_tree.GLib.timeout_add",
+                "cis.source_tree.GLib.timeout_add",
                 side_effect=timeout_add,
             ):
                 panel.restore_expanded_paths([art], root)
@@ -864,7 +864,7 @@ class DestTreeExpansionTests(unittest.TestCase):
             panel.tree_model = FakeModel([parent])
 
             with mock.patch(
-                "fanartsort.source_tree.GLib.timeout_add"
+                "cis.source_tree.GLib.timeout_add"
             ) as timeout_add:
                 panel._restore_step(
                     3,
@@ -888,7 +888,7 @@ class DestTreeExpansionTests(unittest.TestCase):
             panel.tree_model = FakeModel([])
 
             with mock.patch(
-                "fanartsort.source_tree.GLib.timeout_add"
+                "cis.source_tree.GLib.timeout_add"
             ) as timeout_add:
                 panel.restore_expanded_paths(
                     [art, sub, sibling], art
@@ -910,7 +910,7 @@ class DestTreeExpansionTests(unittest.TestCase):
                 return_value=[sub, sibling]
             )
             with mock.patch(
-                "fanartsort.source_tree.GLib.timeout_add"
+                "cis.source_tree.GLib.timeout_add"
             ) as timeout_add:
                 DestTreePanel.set_root(panel, art, None)
 
@@ -930,7 +930,7 @@ class DestTreeExpansionTests(unittest.TestCase):
                 return_value=[excluded]
             )
             with mock.patch(
-                "fanartsort.source_tree.GLib.timeout_add"
+                "cis.source_tree.GLib.timeout_add"
             ) as timeout_add:
                 DestTreePanel.set_root(panel, root, excluded)
 
@@ -949,7 +949,7 @@ class DestTreeExpansionTests(unittest.TestCase):
                 return_value=[inner]
             )
             with mock.patch(
-                "fanartsort.source_tree.GLib.timeout_add"
+                "cis.source_tree.GLib.timeout_add"
             ) as timeout_add:
                 DestTreePanel.set_root(panel, root, excluded)
 
@@ -975,7 +975,7 @@ class DestTreeExpansionTests(unittest.TestCase):
             panel.selection = FakeSelection()
 
             with mock.patch(
-                "fanartsort.source_tree.GLib.timeout_add"
+                "cis.source_tree.GLib.timeout_add"
             ) as timeout_add:
                 panel.restore_expanded_paths([sub], root)
                 self.assertEqual(panel._restore_paths, [sub])
@@ -1005,14 +1005,14 @@ class DestTreeExpansionTests(unittest.TestCase):
             root = Path(tmp)
             panel.collect_expanded_paths = mock.Mock(return_value=[])
             with mock.patch(
-                "fanartsort.source_tree.GLib.timeout_add"
+                "cis.source_tree.GLib.timeout_add"
             ):
                 DestTreePanel.set_root(panel, root, None)
 
             built = panel.tree_model
             panel.collect_expanded_paths.reset_mock()
             with mock.patch(
-                "fanartsort.source_tree.GLib.timeout_add"
+                "cis.source_tree.GLib.timeout_add"
             ) as timeout_add:
                 DestTreePanel.set_root(panel, root, None)
 
