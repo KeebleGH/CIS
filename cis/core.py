@@ -17,7 +17,7 @@ from typing import Callable
 APP_NAME = "cis"
 APP_DISPLAY_NAME = "CIS"
 APP_ID = "io.github.KeebleGH.CIS"
-VERSION = "0.6.0"
+VERSION = "1.0.0"
 
 IMAGE_EXTS = frozenset(
     {
