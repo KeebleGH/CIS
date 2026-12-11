@@ -168,6 +168,10 @@ automatically; existing CIS data is never overwritten.
 - `APP_ID = "io.github.KeebleGH.CIS"` is used by GTK, the desktop file, and the
   icons. `VERSION` is a literal `VERSION = "..."` line in `cis/core.py`; the
   installer parses that exact form.
+- The launcher shows `Name=CLIP Image Sorter (CIS)` with the subtext
+  `GenericName=Image sorting via CLIP` from `packaging/cis.desktop.in`.
+  The app icon is a raster embedded in the scalable SVG; `docs/icon.png` is
+  a 240 px render of it for the README.
 
 ## Testing
 
