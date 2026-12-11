@@ -19,6 +19,7 @@ gi.require_version("Adw", "1")
 from gi.repository import Gdk, Gio, GLib, Gtk, Pango
 
 from .breadcrumb import BreadcrumbBar
+from .click_dispatch import HeldClickDispatcher
 from .core import (
     has_visible_subfolder,
     natural_key,
@@ -68,7 +69,6 @@ class FolderTreePanel(Gtk.Box):
     """Shared lazy folder-tree model and row plumbing."""
 
     _on_folder_double_activated: Callable[[Path], None] | None = None
-    _pending_click: tuple[Path, object] | None = None
     _restore_token = 0
 
     def __init__(
@@ -84,7 +84,6 @@ class FolderTreePanel(Gtk.Box):
         )
         self._on_folder_activated = on_folder_activated
         self._on_folder_double_activated = on_folder_double_activated
-        self._pending_click = None
         self._restore_token = 0
         self._restore_paths: list[Path] = []
         self.root_list: Gtk.DirectoryList | None = None
@@ -113,6 +112,46 @@ class FolderTreePanel(Gtk.Box):
         scrolled.set_vexpand(True)
         scrolled.set_child(self.tree_view)
         self.append(scrolled)
+
+    # -- Deferred clicks --------------------------------------------------
+
+    @property
+    def _click_dispatch(self) -> HeldClickDispatcher:
+        dispatcher = self.__dict__.get("_click_dispatch_state")
+        if dispatcher is None:
+            double = self._on_folder_double_activated
+            dispatcher = HeldClickDispatcher(
+                on_single_click=lambda path: self._on_folder_activated(
+                    path
+                ),
+                on_double_click=(
+                    None
+                    if double is None
+                    else lambda path: double(path)
+                ),
+            )
+            pending = self.__dict__.pop("_pending_click_fallback", None)
+            if pending is not None:
+                dispatcher.pending = pending
+            self.__dict__["_click_dispatch_state"] = dispatcher
+        return dispatcher
+
+    @property
+    def _pending_click(self) -> tuple[Path, object] | None:
+        """The held click, exposed for inspection and tests."""
+
+        dispatcher = self.__dict__.get("_click_dispatch_state")
+        if dispatcher is not None:
+            return dispatcher.pending
+        return self.__dict__.get("_pending_click_fallback")
+
+    @_pending_click.setter
+    def _pending_click(self, value: tuple[Path, object] | None) -> None:
+        dispatcher = self.__dict__.get("_click_dispatch_state")
+        if dispatcher is not None:
+            dispatcher.pending = value
+        else:
+            self.__dict__["_pending_click_fallback"] = value
 
     # -- Model construction ----------------------------------------------
 
@@ -488,49 +527,19 @@ class FolderTreePanel(Gtk.Box):
         content: Gtk.Box,
     ) -> None:
         row = content._folder_row
-        if self._on_folder_double_activated is None:
-            if row is not None:
-                self._activate_row(row)
-            return
-
-        if n_press >= 2:
-            pending = self._pending_click
-            if pending is not None:
-                if pending[1] is gesture:
-                    self._pending_click = None
-                else:
-                    self._flush_pending()
-            if row is not None:
-                path = self._row_path(row)
-                if path is not None:
-                    self._on_folder_double_activated(path)
-            return
-
-        self._flush_pending()
-        if row is not None:
-            path = self._row_path(row)
-            if path is not None:
-                self._pending_click = (path, gesture)
+        path = self._row_path(row)
+        self._click_dispatch.click(path, gesture, n_press)
 
     def _on_gesture_stopped(self, gesture: Gtk.GestureClick) -> None:
-        pending = self._pending_click
-        if pending is None or pending[1] is not gesture:
-            return
-        self._pending_click = None
-        self._on_folder_activated(pending[0])
+        self._click_dispatch.stopped(gesture)
 
     def _on_gesture_cancelled(
         self, gesture: Gtk.GestureClick, _sequence
     ) -> None:
-        pending = self._pending_click
-        if pending is not None and pending[1] is gesture:
-            self._pending_click = None
+        self._click_dispatch.cancelled(gesture)
 
     def _flush_pending(self) -> None:
-        pending = self._pending_click
-        self._pending_click = None
-        if pending is not None:
-            self._on_folder_activated(pending[0])
+        self._click_dispatch.flush()
 
     def _on_row_activate(
         self, _view: Gtk.ListView, position: int
@@ -538,19 +547,11 @@ class FolderTreePanel(Gtk.Box):
         row = self.selection.get_item(position)
         if not isinstance(row, Gtk.TreeListRow):
             return
-        if self._on_folder_double_activated is None:
-            self._activate_row(row)
-            return
-
         path = self._row_path(row)
-        pending = self._pending_click
-        if pending is not None:
-            if path is not None and pending[0] == path:
-                self._pending_click = None
-            else:
-                self._flush_pending()
-        if path is not None:
-            self._on_folder_double_activated(path)
+        if path is None:
+            self._click_dispatch.flush()
+            return
+        self._click_dispatch.activate(path)
 
     def _row_path(self, row: Gtk.TreeListRow | None) -> Path | None:
         if row is None:
