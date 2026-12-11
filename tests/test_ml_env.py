@@ -8,7 +8,7 @@ from unittest import mock
 from cis import ml_env
 import importlib
 
-install_module = importlib.import_module("cis.ml_env.install")
+install_module = importlib.import_module("cis.ml_env._install")
 import cis.ml_env.restart as restart_module
 import cis.ml_env.status as status_module
 

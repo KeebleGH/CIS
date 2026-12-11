@@ -64,7 +64,7 @@ from .status import (
     _run_quiet,
     _verify_imports,
 )
-from .install import (
+from ._install import (
     _report,
     _check_cancel,
     _terminate,

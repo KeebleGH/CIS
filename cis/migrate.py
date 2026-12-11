@@ -24,7 +24,9 @@ LEGACY_MARKER_NAME = ".fanartsort-ml-ready.json"
 def _xdg_dir(variable: str, fallback: str) -> Path:
     value = os.environ.get(variable)
     if value:
-        return Path(value).expanduser()
+        candidate = Path(value).expanduser()
+        if candidate.is_absolute():
+            return candidate
     return Path.home() / fallback
 
 
@@ -51,36 +53,71 @@ def _migrate_settings() -> None:
         pass
 
 
+def _cache_entry_allowed(
+    name: str, *, model_override: bool, embedding_override: bool
+) -> bool:
+    if name == "models" and model_override:
+        return False
+    if name == "embeddings" and embedding_override:
+        return False
+    return True
+
+
 def _migrate_cache() -> None:
-    if any(
-        _env_override(name)
-        for name in (
-            "CIS_MODEL_DIR",
-            "FANART_SORT_MODEL_DIR",
-            "CIS_EMBEDDING_DIR",
-            "FANART_SORT_EMBEDDING_DIR",
-        )
-    ):
-        return
+    model_override = _env_override(
+        "CIS_MODEL_DIR"
+    ) or _env_override("FANART_SORT_MODEL_DIR")
+    embedding_override = _env_override(
+        "CIS_EMBEDDING_DIR"
+    ) or _env_override("FANART_SORT_EMBEDDING_DIR")
     base = _xdg_dir("XDG_CACHE_HOME", ".cache")
     legacy = base / LEGACY_NAME
     new = base / "cis"
     if not _path_exists(legacy):
         return
-    if not _path_exists(new):
+    if not _path_exists(new) and not model_override and not embedding_override:
         try:
             new.parent.mkdir(parents=True, exist_ok=True)
             os.replace(legacy, new)
         except OSError:
             pass
         return
-    try:
-        entries = list(legacy.iterdir())
-    except OSError:
+    if not _path_exists(new):
+        try:
+            entries = list(legacy.iterdir())
+        except OSError:
+            return
+        candidates = [
+            entry
+            for entry in entries
+            if _cache_entry_allowed(
+                entry.name,
+                model_override=model_override,
+                embedding_override=embedding_override,
+            )
+        ]
+        if not candidates:
+            return
+        try:
+            new.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            return
+    elif new.is_dir():
+        try:
+            candidates = [
+                entry
+                for entry in legacy.iterdir()
+                if _cache_entry_allowed(
+                    entry.name,
+                    model_override=model_override,
+                    embedding_override=embedding_override,
+                )
+            ]
+        except OSError:
+            return
+    else:
         return
-    if not new.is_dir():
-        return
-    for entry in entries:
+    for entry in candidates:
         target = new / entry.name
         if _path_exists(target):
             continue
@@ -88,6 +125,21 @@ def _migrate_cache() -> None:
             os.replace(entry, target)
         except OSError:
             continue
+    try:
+        legacy.rmdir()
+    except OSError:
+        pass
+
+
+def _rename_marker(env_dir: Path) -> None:
+    old_marker = env_dir / LEGACY_MARKER_NAME
+    new_marker = env_dir / ml_env.MARKER_NAME
+    if not old_marker.is_file() or _path_exists(new_marker):
+        return
+    try:
+        os.replace(old_marker, new_marker)
+    except OSError:
+        pass
 
 
 def _migrate_ml_env() -> None:
@@ -104,14 +156,9 @@ def _migrate_ml_env() -> None:
     except OSError as exc:
         ml_env.log(f"could not move {legacy} to {new}: {exc}")
         os.environ.setdefault("CIS_ML_ENV", str(legacy))
+        _rename_marker(legacy)
         return
-    old_marker = new / LEGACY_MARKER_NAME
-    new_marker = new / ml_env.MARKER_NAME
-    if old_marker.is_file() and not _path_exists(new_marker):
-        try:
-            os.replace(old_marker, new_marker)
-        except OSError:
-            pass
+    _rename_marker(new)
 
 
 def migrate_legacy_paths() -> None:

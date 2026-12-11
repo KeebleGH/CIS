@@ -120,7 +120,9 @@ was.
 
 The installer removes the old launcher, application-menu entry and icons, and
 carries the install metadata over to `~/.local/share/cis/installed.json`.
-Uninstalling CIS cleans up both the old and the new locations.
+Uninstalling CIS cleans up both the old and the new locations. A moved
+environment's console scripts (for example `bin/pip`) still point at the old
+location, so run `python -m pip` inside the environment instead.
 
 ## Keyboard shortcuts
 

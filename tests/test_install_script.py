@@ -629,6 +629,78 @@ def test_install_removes_legacy_launcher_symlink(tmp_path: Path) -> None:
     assert (bin_dir / "cis").is_symlink()
 
 
+def test_install_leaves_symlink_to_unrelated_target_untouched(
+    tmp_path: Path,
+) -> None:
+    plain = tmp_path / "plain"
+    make_skeleton(plain)
+    env = make_env(tmp_path)
+    env["GIT_CEILING_DIRECTORIES"] = str(plain)
+
+    bin_dir = tmp_path / "xdg-bin"
+    bin_dir.mkdir()
+    target = tmp_path / "elsewhere" / "fanart-sort"
+    target.parent.mkdir()
+    target.write_text("#!/bin/sh\nexec /usr/bin/other\n", encoding="utf-8")
+    legacy = bin_dir / "fanart-sort"
+    legacy.symlink_to(target)
+
+    result = run_install(plain, env)
+    assert result.returncode == 0, result.stderr
+    assert legacy.is_symlink()
+    assert os.readlink(legacy) == str(target)
+    assert "not installed by this app" in result.stderr
+
+
+def test_install_removes_legacy_marker_launcher_file(tmp_path: Path) -> None:
+    plain = tmp_path / "plain"
+    make_skeleton(plain)
+    env = make_env(tmp_path)
+    env["GIT_CEILING_DIRECTORIES"] = str(plain)
+
+    bin_dir = tmp_path / "xdg-bin"
+    bin_dir.mkdir()
+    legacy = bin_dir / "fanart-sort"
+    legacy.write_text(
+        "#!/bin/sh\n# fanart-sort launcher\n"
+        "exec python3 -m fanartsort \"$@\"\n",
+        encoding="utf-8",
+    )
+
+    result = run_install(plain, env)
+    assert result.returncode == 0, result.stderr
+    assert not legacy.exists()
+    assert not legacy.is_symlink()
+    assert "not installed by this app" not in result.stderr
+
+
+def test_install_removes_symlink_to_legacy_marker_launcher(
+    tmp_path: Path,
+) -> None:
+    plain = tmp_path / "plain"
+    make_skeleton(plain)
+    env = make_env(tmp_path)
+    env["GIT_CEILING_DIRECTORIES"] = str(plain)
+
+    bin_dir = tmp_path / "xdg-bin"
+    bin_dir.mkdir()
+    target = tmp_path / "elsewhere" / "fanart-sort"
+    target.parent.mkdir()
+    target.write_text(
+        "#!/bin/sh\n# fanart-sort launcher\n"
+        "exec python3 -m fanartsort \"$@\"\n",
+        encoding="utf-8",
+    )
+    legacy = bin_dir / "fanart-sort"
+    legacy.symlink_to(target)
+
+    result = run_install(plain, env)
+    assert result.returncode == 0, result.stderr
+    assert not legacy.is_symlink()
+    assert not legacy.exists()
+    assert target.is_file()
+
+
 def test_install_removes_legacy_desktop_and_icons(tmp_path: Path) -> None:
     plain = tmp_path / "plain"
     make_skeleton(plain)

@@ -2,15 +2,13 @@
 
 from __future__ import annotations
 
-import importlib
 import os
 import sys
 import threading
 from pathlib import Path
 from typing import NoReturn, Sequence
 
-install_module = importlib.import_module(".install", __package__)
-from . import status
+from . import _install, status
 from .paths import (
     REEXEC_VAR,
     default_env_dir,
@@ -32,7 +30,7 @@ def _can_import_gtk(python: Path) -> tuple[bool, str]:
         "gi.require_version('Adw', '1'); "
         "from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango"
     )
-    result = install_module._run_quiet(
+    result = status._run_quiet(
         [str(python), "-c", script],
         timeout=30,
         clean_env=True,
@@ -145,5 +143,5 @@ def ensure_ml(
             + status.install_hint()
         )
 
-    install_module.install(progress=progress, cancel=cancel)
+    _install.install(progress=progress, cancel=cancel)
     reexec(module, argv)

@@ -154,18 +154,21 @@ if [ -e "$legacy_launcher" ] || [ -L "$legacy_launcher" ]; then
     legacy_ours=0
     if [ -L "$legacy_launcher" ]; then
         legacy_target=$(readlink -- "$legacy_launcher" 2>/dev/null || true)
-        case $legacy_target in
-            /*) ;;
-            *) legacy_target=$(dirname -- "$legacy_launcher")/$legacy_target ;;
-        esac
-        legacy_dir=$(CDPATH= cd -- "$(dirname -- "$legacy_target")" \
-            2>/dev/null && pwd) || legacy_dir=
-        if [ -n "$legacy_dir" ]; then
-            legacy_target=$legacy_dir/$(basename -- "$legacy_target")
+        # The common leftover is a dangling link into the old checkout.
+        if [ "$legacy_target" = "$repo/bin/fanart-sort" ]; then
+            legacy_ours=1
+        else
+            case $legacy_target in
+                /*) ;;
+                *) legacy_target=$(dirname -- "$legacy_launcher")/$legacy_target ;;
+            esac
+            # Otherwise only keep following a link to a real legacy launcher.
+            if [ -f "$legacy_target" ] && \
+                    grep -q 'fanart-sort launcher' "$legacy_target" 2>/dev/null && \
+                    grep -q 'python3 -m fanartsort' "$legacy_target" 2>/dev/null; then
+                legacy_ours=1
+            fi
         fi
-        case $legacy_target in
-            */bin/fanart-sort|"$repo"|"$repo"/*) legacy_ours=1 ;;
-        esac
     elif [ -f "$legacy_launcher" ] && \
             grep -q 'fanart-sort launcher' "$legacy_launcher" 2>/dev/null && \
             grep -q 'python3 -m fanartsort' "$legacy_launcher" 2>/dev/null; then

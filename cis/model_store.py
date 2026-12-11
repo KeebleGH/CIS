@@ -79,7 +79,13 @@ def default_model_root() -> Path:
     if override:
         return Path(override).expanduser()
     cache_home = os.environ.get("XDG_CACHE_HOME")
-    base = Path(cache_home).expanduser() if cache_home else Path.home() / ".cache"
+    base: Path | None = None
+    if cache_home:
+        candidate = Path(cache_home).expanduser()
+        if candidate.is_absolute():
+            base = candidate
+    if base is None:
+        base = Path.home() / ".cache"
     return base / "cis" / "models"
 
 

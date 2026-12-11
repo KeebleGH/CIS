@@ -157,26 +157,49 @@ class MigrateTests(unittest.TestCase):
             "current\n",
         )
 
-    def test_model_or_embedding_override_skips_the_cache(self):
+    def test_model_override_skips_only_the_model_cache(self):
         self.write(self.cache / "fanart-sort" / "models" / "weights.bin", "w")
         self.write(self.cache / "fanart-sort" / "embeddings" / "vec", "e")
 
-        for name in (
-            "CIS_MODEL_DIR",
-            "FANART_SORT_MODEL_DIR",
-            "CIS_EMBEDDING_DIR",
-            "FANART_SORT_EMBEDDING_DIR",
+        with mock.patch.dict(
+            os.environ, {"CIS_MODEL_DIR": str(self.root / "custom")}
         ):
-            with self.subTest(name=name):
-                with mock.patch.dict(
-                    os.environ, {name: str(self.root / "custom")}
-                ):
-                    migrate.migrate_legacy_paths()
-                self.assertTrue(
-                    (self.cache / "fanart-sort" / "models" / "weights.bin")
-                    .is_file()
-                )
-                self.assertFalse((self.cache / "cis").exists())
+            migrate.migrate_legacy_paths()
+
+        self.assertTrue(
+            (self.cache / "fanart-sort" / "models" / "weights.bin").is_file()
+        )
+        self.assertFalse((self.cache / "cis" / "models").exists())
+        self.assertEqual(
+            (
+                self.cache / "cis" / "embeddings" / "vec"
+            ).read_text(encoding="utf-8"),
+            "e",
+        )
+        self.assertFalse(
+            (self.cache / "fanart-sort" / "embeddings").exists()
+        )
+
+    def test_embedding_override_skips_only_the_embedding_cache(self):
+        self.write(self.cache / "fanart-sort" / "models" / "weights.bin", "w")
+        self.write(self.cache / "fanart-sort" / "embeddings" / "vec", "e")
+
+        with mock.patch.dict(
+            os.environ, {"CIS_EMBEDDING_DIR": str(self.root / "custom")}
+        ):
+            migrate.migrate_legacy_paths()
+
+        self.assertTrue(
+            (self.cache / "fanart-sort" / "embeddings" / "vec").is_file()
+        )
+        self.assertFalse((self.cache / "cis" / "embeddings").exists())
+        self.assertEqual(
+            (
+                self.cache / "cis" / "models" / "weights.bin"
+            ).read_text(encoding="utf-8"),
+            "w",
+        )
+        self.assertFalse((self.cache / "fanart-sort" / "models").exists())
 
     def test_failed_venv_move_keeps_using_the_legacy_environment(self):
         venv = self.data / "fanart-sort" / "ml-venv"

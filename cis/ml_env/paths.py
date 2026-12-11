@@ -31,7 +31,9 @@ REQUIREMENTS = (
 def _xdg_dir(variable: str, fallback: str) -> Path:
     value = os.environ.get(variable)
     if value:
-        return Path(value).expanduser()
+        candidate = Path(value).expanduser()
+        if candidate.is_absolute():
+            return candidate
     return Path.home() / fallback
 
 def _env_value(variable: str, legacy: str) -> str | None:
