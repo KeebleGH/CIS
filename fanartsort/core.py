@@ -263,6 +263,73 @@ def find_folders(root: Path, exclude: Path | None = None) -> list[Path]:
     return folders
 
 
+def find_folders_recursive(root: Path, exclude: Path | None = None) -> list[Path]:
+    """Return every visible folder below *root* in depth-first order.
+
+    Children are visited in natural order (``a2`` before ``a10``) and a
+    folder is listed before its own children.  Hidden folders and
+    non-directories are skipped.  *exclude* and its whole subtree are skipped
+    so the folder being sorted never appears as a destination, even when it
+    is nested below *root*.
+
+    Symlinked directories are followed, but a resolved folder is visited at
+    most once.  That keeps self-referential, ancestor, and mutually-linked
+    symlinks from looping or producing duplicate rows.  An unreadable *root*
+    raises ``OSError`` so the caller can report it; an unreadable subfolder is
+    still listed, but its subtree is skipped and the walk continues.
+    """
+
+    root = Path(root)
+    excluded = resolve_path(Path(exclude)) if exclude is not None else None
+    try:
+        resolved_root = root.resolve()
+    except (OSError, RuntimeError, ValueError):
+        resolved_root = root
+
+    visited: set[Path] = {resolved_root}
+    folders: list[Path] = []
+
+    def sorted_entries(folder: Path) -> list[os.DirEntry[str]]:
+        with os.scandir(folder) as iterator:
+            entries = list(iterator)
+        entries.sort(key=lambda entry: natural_key(entry.name))
+        return entries
+
+    def walk(folder: Path, entries: list[os.DirEntry[str]]) -> None:
+        for entry in entries:
+            if entry.name.startswith("."):
+                continue
+            try:
+                if not entry.is_dir(follow_symlinks=True):
+                    continue
+            except OSError:
+                continue
+
+            path = Path(entry.path)
+            resolved = resolve_path(path)
+            if excluded is not None and (
+                resolved == excluded or excluded in resolved.parents
+            ):
+                continue
+            if resolved in visited:
+                continue
+            visited.add(resolved)
+            folders.append(path)
+
+            try:
+                children = sorted_entries(path)
+            except OSError:
+                # List the unreadable folder itself (like find_folders), but
+                # skip its subtree because it cannot be searched.
+                continue
+
+            walk(path, children)
+
+    # Unlike a nested folder, an unreadable root is always reported.
+    walk(root, sorted_entries(root))
+    return folders
+
+
 def validate_folder_name(name: str) -> str:
     """Return *name* stripped, or raise ``ValueError`` if it is not a usable
     single folder name.

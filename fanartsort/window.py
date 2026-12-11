@@ -20,6 +20,7 @@ from .core import (
     MoveRecord,
     create_folder,
     find_folders,
+    find_folders_recursive,
     find_images,
     is_within,
     matches_query,
@@ -123,6 +124,7 @@ class MainWindow(Adw.ApplicationWindow):
         self.dest_root: Path | None = None
         self._dest_root_auto = True
         self._dest_folders: list[Path] = []
+        self._dest_folders_deep: list[Path] = []
         self._dest_error: str | None = None
         self._undo_stack: list[MoveRecord] = []
 
@@ -1836,6 +1838,7 @@ class MainWindow(Adw.ApplicationWindow):
     def _refresh_dest_folders(self) -> None:
         if self.dest_root is None:
             self._dest_folders = []
+            self._dest_folders_deep = []
             self._dest_error = None
             self.dest_tree.set_root(None, excluded=self.folder)
             self._show_dest_tree_or_empty()
@@ -1845,8 +1848,12 @@ class MainWindow(Adw.ApplicationWindow):
             self._dest_folders = find_folders(
                 self.dest_root, exclude=self.folder
             )
+            self._dest_folders_deep = find_folders_recursive(
+                self.dest_root, exclude=self.folder
+            )
         except OSError as exc:
             self._dest_folders = []
+            self._dest_folders_deep = []
             reason = exc.strerror or str(exc)
             self._dest_error = f"Can't read {self.dest_root}:\n{reason}"
             self.dest_tree.set_root(None, excluded=self.folder)
@@ -1879,6 +1886,7 @@ class MainWindow(Adw.ApplicationWindow):
 
         if self.dest_root is None:
             self._dest_folders = []
+            self._dest_folders_deep = []
             self.folders_count.set_text("0")
             self._show_dest_empty("Open a folder to choose destinations.")
             return
@@ -1890,7 +1898,7 @@ class MainWindow(Adw.ApplicationWindow):
 
         folders = [
             folder
-            for folder in self._dest_folders
+            for folder in self._dest_folders_deep
             if matches_query(folder.name, query)
         ]
 
@@ -1900,7 +1908,7 @@ class MainWindow(Adw.ApplicationWindow):
         for folder in folders:
             self.folder_box.append(self._make_folder_button(folder))
 
-        total = len(self._dest_folders)
+        total = len(self._dest_folders_deep)
         self.folders_count.set_text(
             f"{len(folders)} / {total}" if total else "0"
         )
@@ -2004,21 +2012,24 @@ class MainWindow(Adw.ApplicationWindow):
             self._toast(f'"{name}" already exists.')
             return
 
-        exact = next(
-            (
-                folder
-                for folder in self._dest_folders
-                if folder.name.casefold() == name.casefold()
-            ),
-            None,
-        )
-        if exact is not None:
-            self._move_to(exact)
+        exact_matches = [
+            folder
+            for folder in self._dest_folders_deep
+            if folder.name.casefold() == name.casefold()
+        ]
+        if len(exact_matches) == 1:
+            self._move_to(exact_matches[0])
+            return
+        if len(exact_matches) > 1:
+            self._toast(
+                f"{len(exact_matches)} folders match — click one, or refine "
+                "the search."
+            )
             return
 
         matches = [
             folder
-            for folder in self._dest_folders
+            for folder in self._dest_folders_deep
             if matches_query(folder.name, name)
         ]
         if len(matches) == 1:
@@ -2135,7 +2146,22 @@ class MainWindow(Adw.ApplicationWindow):
         label = Gtk.Label(label=folder.name, xalign=0.0)
         label.set_hexpand(True)
         label.set_ellipsize(Pango.EllipsizeMode.END)
-        row.append(label)
+
+        parent_text = self._suggestion_parent_label(folder)
+        if parent_text is None:
+            row.append(label)
+        else:
+            text_box = Gtk.Box(
+                orientation=Gtk.Orientation.VERTICAL, spacing=0
+            )
+            text_box.set_hexpand(True)
+            text_box.append(label)
+
+            parent = Gtk.Label(label=parent_text, xalign=0.0)
+            parent.add_css_class("suggestion-parent")
+            parent.set_ellipsize(Pango.EllipsizeMode.END)
+            text_box.append(parent)
+            row.append(text_box)
 
         button.set_child(row)
         button.connect(
@@ -2430,7 +2456,7 @@ class MainWindow(Adw.ApplicationWindow):
         self.suggestion_box.set_visible(bool(matches))
 
     def _suggestion_parent_label(self, folder: Path) -> str | None:
-        """Return the dim subtitle for a nested suggestion.
+        """Return the dim subtitle for a nested folder row.
 
         Folders directly inside the destination root get no subtitle.  Nested
         ones show their path relative to the root (for example ``gachiakuta``

@@ -1,3 +1,4 @@
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -7,6 +8,7 @@ from fanartsort.core import (
     MoveRecord,
     create_folder,
     find_folders,
+    find_folders_recursive,
     find_images,
     find_images_recursive,
     has_visible_subfolder,
@@ -190,6 +192,131 @@ class FindFoldersTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             with self.assertRaises(OSError):
                 find_folders(Path(tmp) / "nope")
+
+
+class FindFoldersRecursiveTests(unittest.TestCase):
+    def relative(self, root, folders):
+        return [path.relative_to(root).as_posix() for path in folders]
+
+    def test_discovers_nested_folders_depth_first_in_natural_order(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "b10").mkdir()
+            (root / "b2" / "nested" / "leaf").mkdir(parents=True)
+            (root / "a" / "a10").mkdir(parents=True)
+            (root / "a" / "a2").mkdir()
+            (root / ".hidden" / "secret").mkdir(parents=True)
+            (root / "a" / ".hidden-child").mkdir()
+            (root / "notes.txt").write_text("x", encoding="utf-8")
+
+            found = find_folders_recursive(root)
+
+            self.assertEqual(
+                self.relative(root, found),
+                [
+                    "a",
+                    "a/a2",
+                    "a/a10",
+                    "b2",
+                    "b2/nested",
+                    "b2/nested/leaf",
+                    "b10",
+                ],
+            )
+
+    def test_exclude_skips_its_whole_subtree(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "keep" / "nested").mkdir(parents=True)
+            excluded = root / "collection" / "Unsorted"
+            (excluded / "inner" / "deep").mkdir(parents=True)
+            (root / "collection" / "Other").mkdir()
+            (root / "alias").symlink_to(
+                excluded, target_is_directory=True
+            )
+
+            found = find_folders_recursive(root, exclude=excluded)
+
+            self.assertEqual(
+                self.relative(root, found),
+                [
+                    "collection",
+                    "collection/Other",
+                    "keep",
+                    "keep/nested",
+                ],
+            )
+
+    def test_symlink_loops_are_visited_once(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            real = root / "Real"
+            (real / "Child").mkdir(parents=True)
+            (root / "Self").symlink_to(root, target_is_directory=True)
+            left = root / "Left"
+            right = root / "Right"
+            left.mkdir()
+            right.mkdir()
+            (left / "to-right").symlink_to(
+                right, target_is_directory=True
+            )
+            (right / "to-left").symlink_to(
+                left, target_is_directory=True
+            )
+
+            found = find_folders_recursive(root)
+
+            self.assertEqual(
+                self.relative(root, found),
+                ["Left", "Left/to-right", "Real", "Real/Child"],
+            )
+            resolved = [path.resolve() for path in found]
+            self.assertEqual(len(resolved), len(set(resolved)))
+
+    def test_missing_root_raises(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(OSError):
+                find_folders_recursive(Path(tmp) / "nope")
+
+    @unittest.skipIf(
+        hasattr(os, "geteuid") and os.geteuid() == 0,
+        "permission bits do not stop root",
+    )
+    def test_unreadable_root_raises(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "root"
+            root.mkdir()
+            root.chmod(0)
+            try:
+                with self.assertRaises(OSError):
+                    find_folders_recursive(root)
+            finally:
+                root.chmod(0o700)
+
+    @unittest.skipIf(
+        hasattr(os, "geteuid") and os.geteuid() == 0,
+        "permission bits do not stop root",
+    )
+    def test_unreadable_subfolder_is_listed_but_not_descended(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            blocked = root / "blocked"
+            (blocked / "inside").mkdir(parents=True)
+            (root / "good" / "nested").mkdir(parents=True)
+            blocked.chmod(0o300)
+            try:
+                shallow = find_folders(root)
+                found = find_folders_recursive(root)
+            finally:
+                blocked.chmod(0o700)
+
+            self.assertEqual(
+                self.relative(root, shallow), ["blocked", "good"]
+            )
+            self.assertEqual(
+                self.relative(root, found),
+                ["blocked", "good", "good/nested"],
+            )
 
 
 class MoveImageTests(unittest.TestCase):

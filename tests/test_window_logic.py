@@ -529,6 +529,7 @@ class SuggestionUpdateFilterTests(unittest.TestCase):
         window.dest_root = self.root / "dest"
         window.folder = self.query.parent
         window._dest_folders = [self.folder_a]
+        window._dest_folders_deep = [self.folder_a]
         shown = []
         window.folders_count = SimpleNamespace(
             set_text=lambda text: shown.append(("count", text))
@@ -558,6 +559,7 @@ class SuggestionUpdateFilterTests(unittest.TestCase):
             MainWindow._refresh_dest_folders(window)
 
         self.assertEqual(window._dest_folders, [])
+        self.assertEqual(window._dest_folders_deep, [])
         self.assertEqual(restarted, [True])
         self.assertEqual(tree_calls, [(None, self.query.parent)])
         self.assertIn(("count", "0"), shown)
@@ -2288,6 +2290,7 @@ class FolderTreeContractTests(unittest.TestCase):
         window.dest_root = self.dest
         window.folder = self.source
         window._dest_folders = []
+        window._dest_folders_deep = []
         window._dest_error = None
         window.folder_search = SimpleNamespace(
             get_text=lambda: self.search_text
@@ -2308,7 +2311,11 @@ class FolderTreeContractTests(unittest.TestCase):
             )
         )
         window._restart_suggestions_if_viewing = lambda: None
-        window._make_folder_button = lambda folder: ("folder", folder)
+        window._make_folder_button = lambda folder: (
+            "folder",
+            folder,
+            MainWindow._suggestion_parent_label(window, folder),
+        )
         window._make_create_button = lambda name: ("create", name)
         return window
 
@@ -2332,12 +2339,68 @@ class FolderTreeContractTests(unittest.TestCase):
         other.mkdir()
         window = self.make_window(search="art")
         window._dest_folders = [art, other]
+        window._dest_folders_deep = [art, other]
 
         MainWindow._render_search_results(window)
 
-        self.assertEqual(window.folder_box.values(), [("folder", art)])
+        self.assertEqual(
+            window.folder_box.values(), [("folder", art, None)]
+        )
         self.assertEqual(self.stack_calls[-1], "list")
         self.assertEqual(self.counts[-1], "1 / 2")
+
+    def test_search_matches_nested_folders_with_a_parent_label(self):
+        nested = self.dest / "gachiakuta" / "Series" / "Tamsy"
+        nested.mkdir(parents=True)
+        window = self.make_window(search="tamsy")
+        window._dest_folders_deep = [nested]
+
+        MainWindow._render_search_results(window)
+
+        self.assertEqual(
+            window.folder_box.values(),
+            [
+                ("create", "tamsy"),
+                ("folder", nested, "gachiakuta/Series"),
+            ],
+        )
+        self.assertEqual(self.stack_calls[-1], "list")
+        self.assertEqual(self.counts[-1], "1 / 1")
+
+    def test_refresh_collects_nested_folders_for_search(self):
+        parent = self.dest / "gachiakuta"
+        nested = parent / "Tamsy"
+        nested.mkdir(parents=True)
+        window = self.make_window(search="tamsy")
+
+        MainWindow._refresh_dest_folders(window)
+
+        self.assertEqual(window._dest_folders, [parent])
+        self.assertEqual(window._dest_folders_deep, [parent, nested])
+        self.assertEqual(
+            window.folder_box.values(),
+            [
+                ("create", "tamsy"),
+                ("folder", nested, "gachiakuta"),
+            ],
+        )
+        self.assertEqual(self.counts[-1], "1 / 2")
+
+    def test_create_row_is_offered_when_only_a_nested_name_collides(self):
+        nested = self.dest / "gachiakuta" / "Tamsy"
+        nested.mkdir(parents=True)
+        window = self.make_window(search="Tamsy")
+        window._dest_folders_deep = [nested]
+
+        MainWindow._render_search_results(window)
+
+        self.assertEqual(
+            window.folder_box.values(),
+            [
+                ("create", "Tamsy"),
+                ("folder", nested, "gachiakuta"),
+            ],
+        )
 
     def test_refresh_with_a_query_uses_the_search_page(self):
         art = self.dest / "Art"
@@ -2347,13 +2410,17 @@ class FolderTreeContractTests(unittest.TestCase):
         MainWindow._refresh_dest_folders(window)
 
         self.assertEqual(self.tree_calls[-1], (self.dest, self.source))
-        self.assertEqual(window.folder_box.values(), [("folder", art)])
+        self.assertEqual(
+            window.folder_box.values(), [("folder", art, None)]
+        )
+        self.assertEqual(window._dest_folders_deep, [art])
         self.assertEqual(self.stack_calls[-1], "list")
         self.assertEqual(self.counts[-1], "1 / 1")
 
     def test_search_without_matches_offers_to_create_the_folder(self):
         window = self.make_window(search="New folder")
         window._dest_folders = []
+        window._dest_folders_deep = []
 
         MainWindow._render_search_results(window)
 
@@ -2366,6 +2433,7 @@ class FolderTreeContractTests(unittest.TestCase):
     def test_invalid_search_without_matches_shows_the_empty_page(self):
         window = self.make_window(search=".hidden")
         window._dest_folders = [self.dest / "Art"]
+        window._dest_folders_deep = [self.dest / "Art"]
 
         MainWindow._render_search_results(window)
 
@@ -2378,6 +2446,7 @@ class FolderTreeContractTests(unittest.TestCase):
         art.mkdir()
         window = self.make_window(search="art")
         window._dest_folders = [art]
+        window._dest_folders_deep = [art]
         MainWindow._render_search_results(window)
         self.assertEqual(self.counts[-1], "1 / 1")
 
@@ -2394,18 +2463,24 @@ class FolderTreeContractTests(unittest.TestCase):
         other.mkdir()
         window = self.make_window(search="art")
         window._dest_folders = [art, other]
+        window._dest_folders_deep = [art, other]
 
         MainWindow._render_search_results(window)
-        self.assertEqual(window.folder_box.values(), [("folder", art)])
+        self.assertEqual(
+            window.folder_box.values(), [("folder", art, None)]
+        )
 
         self.search_text = "other"
         MainWindow._render_search_results(window)
 
-        self.assertEqual(window.folder_box.values(), [("folder", other)])
+        self.assertEqual(
+            window.folder_box.values(), [("folder", other, None)]
+        )
 
     def test_search_with_a_destination_error_shows_the_error_page(self):
         window = self.make_window(search="art")
         window._dest_folders = [self.dest / "Art"]
+        window._dest_folders_deep = [self.dest / "Art"]
         window._dest_error = "Can't read the destination."
 
         MainWindow._render_search_results(window)
@@ -4557,6 +4632,7 @@ class FolderSearchActivateTests(unittest.TestCase):
         self.window.folder = self.source
         self.window.images = [self.image]
         self.window._dest_folders = []
+        self.window._dest_folders_deep = []
         self.moves = []
         self.toasts = []
         self.errors = []
@@ -4586,6 +4662,13 @@ class FolderSearchActivateTests(unittest.TestCase):
         folder = self.dest / name
         folder.mkdir()
         self.window._dest_folders.append(folder)
+        self.window._dest_folders_deep.append(folder)
+        return folder
+
+    def make_nested_folder(self, *parts):
+        folder = self.dest.joinpath(*parts)
+        folder.mkdir(parents=True)
+        self.window._dest_folders_deep.append(folder)
         return folder
 
     def test_exact_name_moves_without_creating(self):
@@ -4596,6 +4679,27 @@ class FolderSearchActivateTests(unittest.TestCase):
         self.assertEqual(self.moves, [folder])
         self.assertEqual(self.toasts, [])
 
+    def test_nested_exact_name_moves_without_creating(self):
+        folder = self.make_nested_folder("gachiakuta", "Tamsy")
+
+        self.activate("tamsy")
+
+        self.assertEqual(self.moves, [folder])
+        self.assertEqual(self.toasts, [])
+        self.assertFalse((self.dest / "tamsy").exists())
+
+    def test_multiple_nested_exact_matches_do_not_move(self):
+        self.make_nested_folder("A", "Tamsy")
+        self.make_nested_folder("B", "Tamsy")
+
+        self.activate("tamsy")
+
+        self.assertEqual(self.moves, [])
+        self.assertEqual(
+            self.toasts,
+            ["2 folders match — click one, or refine the search."],
+        )
+
     def test_sole_partial_match_moves_without_creating(self):
         folder = self.make_folder("Hinata Shoyo")
 
@@ -4603,6 +4707,14 @@ class FolderSearchActivateTests(unittest.TestCase):
 
         self.assertEqual(self.moves, [folder])
         self.assertFalse((self.dest / "hinata").exists())
+
+    def test_nested_sole_partial_match_moves_without_creating(self):
+        folder = self.make_nested_folder("gachiakuta", "Tamsy")
+
+        self.activate("tams")
+
+        self.assertEqual(self.moves, [folder])
+        self.assertFalse((self.dest / "tams").exists())
 
     def test_multiple_partial_matches_do_not_create(self):
         self.make_folder("Hinata Shoyo")
@@ -4681,6 +4793,14 @@ class FolderSearchActivateTests(unittest.TestCase):
         )
         self.assertIsNone(
             MainWindow._create_name_for_query(self.window, "notes.txt")
+        )
+
+    def test_nested_name_does_not_block_a_top_level_create_offer(self):
+        self.make_nested_folder("gachiakuta", "Tamsy")
+
+        self.assertEqual(
+            MainWindow._create_name_for_query(self.window, "Tamsy"),
+            "Tamsy",
         )
 
     def test_create_offer_requires_no_exact_match(self):
