@@ -38,6 +38,7 @@ from .status import (
     _find_module,
     _probe_current,
     _clean_python_env,
+    _check_cancel,
     _PROBE_SCRIPT,
     _probe_external,
     _is_current_python,
@@ -66,7 +67,6 @@ from .status import (
 )
 from ._install import (
     _report,
-    _check_cancel,
     _terminate,
     _run_streaming,
     _PIP_WHEEL_RE,

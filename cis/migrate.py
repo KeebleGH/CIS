@@ -155,7 +155,7 @@ def _migrate_ml_env() -> None:
         os.replace(legacy, new)
     except OSError as exc:
         ml_env.log(f"could not move {legacy} to {new}: {exc}")
-        os.environ.setdefault("CIS_ML_ENV", str(legacy))
+        os.environ["CIS_ML_ENV"] = str(legacy)
         _rename_marker(legacy)
         return
     _rename_marker(new)

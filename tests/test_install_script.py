@@ -765,3 +765,103 @@ def test_install_leaves_unrelated_legacy_launcher_untouched(
     assert result.returncode == 0, result.stderr
     assert unrelated.read_text(encoding="utf-8") == "#!/bin/sh\necho not ours\n"
     assert "not installed by this app" in result.stderr
+
+
+def legacy_paths(tmp_path: Path) -> SimpleNamespace:
+    """Create the old Fanart Sorter data locations and return their paths."""
+    data_home = tmp_path / "xdg-data"
+    cache_home = tmp_path / "xdg-cache"
+    legacy_data = data_home / "fanart-sort"
+    venv = legacy_data / "ml-venv"
+    cache = cache_home / "fanart-sort"
+
+    (venv / "bin").mkdir(parents=True)
+    (venv / "bin" / "python").write_text("", encoding="utf-8")
+    (venv / "marker").write_text("keep me\n", encoding="utf-8")
+
+    (cache / "models").mkdir(parents=True)
+    (cache / "models" / "weights.bin").write_text("w", encoding="utf-8")
+    (cache / "embeddings").mkdir()
+    (cache / "embeddings" / "vec.json").write_text("e", encoding="utf-8")
+    (cache / "bootstrap.log").write_text("log\n", encoding="utf-8")
+
+    legacy_id = "io.github.fanartsort.FanartSorter"
+    desktop = data_home / "applications" / f"{legacy_id}.desktop"
+    icon = data_home / "icons" / "hicolor" / "scalable" / "apps" / (
+        f"{legacy_id}.svg"
+    )
+    symbolic = data_home / "icons" / "hicolor" / "symbolic" / "apps" / (
+        f"{legacy_id}-symbolic.svg"
+    )
+    for path in (desktop, icon, symbolic):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("legacy\n", encoding="utf-8")
+
+    metadata = legacy_data / "installed.json"
+    metadata.write_text('{"version": "0.5.0"}\n', encoding="utf-8")
+
+    return SimpleNamespace(
+        data=legacy_data,
+        venv=venv,
+        cache=cache,
+        desktop=desktop,
+        icon=icon,
+        symbolic=symbolic,
+        metadata=metadata,
+    )
+
+
+def run_uninstall_on_skeleton(
+    tmp_path: Path, *args: str
+) -> tuple[subprocess.CompletedProcess, SimpleNamespace]:
+    plain = tmp_path / "plain"
+    make_skeleton(plain)
+    env = make_env(tmp_path)
+    env["GIT_CEILING_DIRECTORIES"] = str(plain)
+    paths = legacy_paths(tmp_path)
+    result = run_uninstall(plain, env, "--yes", "--force", *args)
+    return result, paths
+
+
+def test_uninstall_removes_legacy_paths(tmp_path: Path) -> None:
+    result, paths = run_uninstall_on_skeleton(tmp_path)
+
+    assert result.returncode == 0, result.stderr
+    assert "CIS removed." in result.stdout
+    assert not paths.venv.exists()
+    assert not paths.cache.exists()
+    assert not paths.desktop.exists()
+    assert not paths.icon.exists()
+    assert not paths.symbolic.exists()
+    assert not paths.metadata.exists()
+    assert not paths.data.exists()
+
+
+def test_uninstall_keep_venv_protects_the_legacy_venv(tmp_path: Path) -> None:
+    result, paths = run_uninstall_on_skeleton(tmp_path, "--keep-venv")
+
+    assert result.returncode == 0, result.stderr
+    assert (paths.venv / "marker").read_text(encoding="utf-8") == "keep me\n"
+    assert not paths.metadata.exists()
+
+
+def test_uninstall_keep_cache_protects_the_legacy_cache(tmp_path: Path) -> None:
+    result, paths = run_uninstall_on_skeleton(tmp_path, "--keep-cache")
+
+    assert result.returncode == 0, result.stderr
+    assert (paths.cache / "bootstrap.log").is_file()
+    assert (paths.cache / "models" / "weights.bin").is_file()
+    assert (paths.cache / "embeddings" / "vec.json").is_file()
+    assert not paths.metadata.exists()
+
+
+def test_uninstall_keep_models_protects_only_legacy_models(
+    tmp_path: Path,
+) -> None:
+    result, paths = run_uninstall_on_skeleton(tmp_path, "--keep-models")
+
+    assert result.returncode == 0, result.stderr
+    assert (paths.cache / "models" / "weights.bin").is_file()
+    assert not (paths.cache / "embeddings").exists()
+    assert not (paths.cache / "bootstrap.log").exists()
+    assert not paths.metadata.exists()

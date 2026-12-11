@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from .. import ml_env
-
 from pathlib import Path
 
 import gi

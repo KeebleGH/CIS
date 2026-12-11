@@ -729,7 +729,7 @@ class DestTreeExpansionTests(unittest.TestCase):
                 return 1
 
             with mock.patch(
-                "cis.source_tree.GLib.timeout_add",
+                "cis.folder_tree.GLib.timeout_add",
                 side_effect=timeout_add,
             ):
                 panel._restore_step(3, sub, ("Art", "Sub"), 0, 0, [])
@@ -768,7 +768,7 @@ class DestTreeExpansionTests(unittest.TestCase):
                 return 1
 
             with mock.patch(
-                "cis.source_tree.GLib.timeout_add",
+                "cis.folder_tree.GLib.timeout_add",
                 side_effect=timeout_add,
             ):
                 panel._restore_step(
@@ -827,7 +827,7 @@ class DestTreeExpansionTests(unittest.TestCase):
                 return len(scheduled)
 
             with mock.patch(
-                "cis.source_tree.GLib.timeout_add",
+                "cis.folder_tree.GLib.timeout_add",
                 side_effect=timeout_add,
             ):
                 panel.restore_expanded_paths([art], root)
@@ -864,7 +864,7 @@ class DestTreeExpansionTests(unittest.TestCase):
             panel.tree_model = FakeModel([parent])
 
             with mock.patch(
-                "cis.source_tree.GLib.timeout_add"
+                "cis.folder_tree.GLib.timeout_add"
             ) as timeout_add:
                 panel._restore_step(
                     3,
@@ -888,7 +888,7 @@ class DestTreeExpansionTests(unittest.TestCase):
             panel.tree_model = FakeModel([])
 
             with mock.patch(
-                "cis.source_tree.GLib.timeout_add"
+                "cis.folder_tree.GLib.timeout_add"
             ) as timeout_add:
                 panel.restore_expanded_paths(
                     [art, sub, sibling], art
@@ -910,7 +910,7 @@ class DestTreeExpansionTests(unittest.TestCase):
                 return_value=[sub, sibling]
             )
             with mock.patch(
-                "cis.source_tree.GLib.timeout_add"
+                "cis.folder_tree.GLib.timeout_add"
             ) as timeout_add:
                 DestTreePanel.set_root(panel, art, None)
 
@@ -930,7 +930,7 @@ class DestTreeExpansionTests(unittest.TestCase):
                 return_value=[excluded]
             )
             with mock.patch(
-                "cis.source_tree.GLib.timeout_add"
+                "cis.folder_tree.GLib.timeout_add"
             ) as timeout_add:
                 DestTreePanel.set_root(panel, root, excluded)
 
@@ -949,7 +949,7 @@ class DestTreeExpansionTests(unittest.TestCase):
                 return_value=[inner]
             )
             with mock.patch(
-                "cis.source_tree.GLib.timeout_add"
+                "cis.folder_tree.GLib.timeout_add"
             ) as timeout_add:
                 DestTreePanel.set_root(panel, root, excluded)
 
@@ -975,7 +975,7 @@ class DestTreeExpansionTests(unittest.TestCase):
             panel.selection = FakeSelection()
 
             with mock.patch(
-                "cis.source_tree.GLib.timeout_add"
+                "cis.folder_tree.GLib.timeout_add"
             ) as timeout_add:
                 panel.restore_expanded_paths([sub], root)
                 self.assertEqual(panel._restore_paths, [sub])
@@ -1005,14 +1005,14 @@ class DestTreeExpansionTests(unittest.TestCase):
             root = Path(tmp)
             panel.collect_expanded_paths = mock.Mock(return_value=[])
             with mock.patch(
-                "cis.source_tree.GLib.timeout_add"
+                "cis.folder_tree.GLib.timeout_add"
             ):
                 DestTreePanel.set_root(panel, root, None)
 
             built = panel.tree_model
             panel.collect_expanded_paths.reset_mock()
             with mock.patch(
-                "cis.source_tree.GLib.timeout_add"
+                "cis.folder_tree.GLib.timeout_add"
             ) as timeout_add:
                 DestTreePanel.set_root(panel, root, None)
 

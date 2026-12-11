@@ -157,9 +157,16 @@ class MigrateTests(unittest.TestCase):
             "current\n",
         )
 
-    def test_model_override_skips_only_the_model_cache(self):
+    def seed_cache(self) -> None:
         self.write(self.cache / "fanart-sort" / "models" / "weights.bin", "w")
         self.write(self.cache / "fanart-sort" / "embeddings" / "vec", "e")
+        self.write(self.cache / "fanart-sort" / "bootstrap.log", "log\n")
+        self.write(
+            self.cache / "fanart-sort" / "bootstrap" / "pip.whl", "p"
+        )
+
+    def test_model_override_skips_only_the_model_cache(self):
+        self.seed_cache()
 
         with mock.patch.dict(
             os.environ, {"CIS_MODEL_DIR": str(self.root / "custom")}
@@ -176,13 +183,21 @@ class MigrateTests(unittest.TestCase):
             ).read_text(encoding="utf-8"),
             "e",
         )
+        self.assertEqual(
+            (
+                self.cache / "cis" / "bootstrap.log"
+            ).read_text(encoding="utf-8"),
+            "log\n",
+        )
+        self.assertTrue(
+            (self.cache / "cis" / "bootstrap" / "pip.whl").is_file()
+        )
         self.assertFalse(
             (self.cache / "fanart-sort" / "embeddings").exists()
         )
 
     def test_embedding_override_skips_only_the_embedding_cache(self):
-        self.write(self.cache / "fanart-sort" / "models" / "weights.bin", "w")
-        self.write(self.cache / "fanart-sort" / "embeddings" / "vec", "e")
+        self.seed_cache()
 
         with mock.patch.dict(
             os.environ, {"CIS_EMBEDDING_DIR": str(self.root / "custom")}
@@ -199,11 +214,144 @@ class MigrateTests(unittest.TestCase):
             ).read_text(encoding="utf-8"),
             "w",
         )
+        self.assertTrue(
+            (self.cache / "cis" / "bootstrap" / "pip.whl").is_file()
+        )
         self.assertFalse((self.cache / "fanart-sort" / "models").exists())
 
+    def test_legacy_model_override_skips_only_the_model_cache(self):
+        self.seed_cache()
+
+        with mock.patch.dict(
+            os.environ,
+            {"FANART_SORT_MODEL_DIR": str(self.root / "custom")},
+        ):
+            migrate.migrate_legacy_paths()
+
+        self.assertTrue(
+            (self.cache / "fanart-sort" / "models" / "weights.bin").is_file()
+        )
+        self.assertFalse((self.cache / "cis" / "models").exists())
+        self.assertTrue((self.cache / "cis" / "embeddings" / "vec").is_file())
+
+    def test_legacy_embedding_override_skips_only_the_embedding_cache(self):
+        self.seed_cache()
+
+        with mock.patch.dict(
+            os.environ,
+            {"FANART_SORT_EMBEDDING_DIR": str(self.root / "custom")},
+        ):
+            migrate.migrate_legacy_paths()
+
+        self.assertTrue(
+            (self.cache / "fanart-sort" / "embeddings" / "vec").is_file()
+        )
+        self.assertFalse((self.cache / "cis" / "embeddings").exists())
+        self.assertTrue(
+            (self.cache / "cis" / "models" / "weights.bin").is_file()
+        )
+
+    def test_per_entry_migration_removes_an_empty_legacy_dir(self):
+        self.write(self.cache / "fanart-sort" / "bootstrap.log", "log\n")
+        (self.cache / "cis").mkdir(parents=True)
+
+        migrate.migrate_legacy_paths()
+
+        self.assertTrue((self.cache / "cis" / "bootstrap.log").is_file())
+        self.assertFalse((self.cache / "fanart-sort").exists())
+
+    def test_per_entry_migration_is_idempotent(self):
+        self.seed_cache()
+
+        with mock.patch.dict(
+            os.environ, {"CIS_MODEL_DIR": str(self.root / "custom")}
+        ):
+            migrate.migrate_legacy_paths()
+            migrate.migrate_legacy_paths()
+
+        self.assertTrue(
+            (self.cache / "fanart-sort" / "models" / "weights.bin").is_file()
+        )
+        self.assertTrue((self.cache / "cis" / "embeddings" / "vec").is_file())
+
+    def test_relative_xdg_dirs_fall_back_to_home(self):
+        self.write(
+            self.home / ".cache" / "fanart-sort" / "bootstrap.log", "log\n"
+        )
+        self.write(
+            self.home
+            / ".local"
+            / "share"
+            / "fanart-sort"
+            / "ml-venv"
+            / "pyvenv.cfg",
+            "legacy\n",
+        )
+
+        with mock.patch.dict(
+            os.environ,
+            {
+                "XDG_CACHE_HOME": "relative-cache",
+                "XDG_DATA_HOME": "relative-data",
+            },
+        ):
+            migrate.migrate_legacy_paths()
+
+        self.assertTrue(
+            (self.home / ".cache" / "cis" / "bootstrap.log").is_file()
+        )
+        self.assertTrue(
+            (
+                self.home
+                / ".local"
+                / "share"
+                / "cis"
+                / "ml-venv"
+                / "pyvenv.cfg"
+            ).is_file()
+        )
+        self.assertFalse((self.home / ".cache" / "fanart-sort").exists())
+        self.assertFalse(
+            (
+                self.home
+                / ".local"
+                / "share"
+                / "fanart-sort"
+                / "ml-venv"
+            ).exists()
+        )
+
     def test_failed_venv_move_keeps_using_the_legacy_environment(self):
+        self.addCleanup(os.environ.pop, "CIS_ML_ENV", None)
+        self.addCleanup(os.environ.pop, "FANART_SORT_ML_ENV", None)
         venv = self.data / "fanart-sort" / "ml-venv"
         (venv / "bin").mkdir(parents=True)
+        self.write(venv / ".fanartsort-ml-ready.json", "{}\n")
+        real_replace = os.replace
+
+        def fail_venv_move(source, target):
+            if Path(source) == venv:
+                raise OSError("busy")
+            return real_replace(source, target)
+
+        with mock.patch.object(
+            migrate.os, "replace", side_effect=fail_venv_move
+        ):
+            migrate.migrate_legacy_paths()
+
+        self.assertEqual(os.environ.get("CIS_ML_ENV"), str(venv))
+        self.assertTrue(venv.is_dir())
+        self.assertFalse((self.data / "cis" / "ml-venv").exists())
+        self.assertFalse(
+            (venv / ".fanartsort-ml-ready.json").exists()
+        )
+        self.assertTrue((venv / ".cis-ml-ready.json").is_file())
+
+    def test_failed_venv_move_replaces_an_empty_env_override(self):
+        self.addCleanup(os.environ.pop, "CIS_ML_ENV", None)
+        venv = self.data / "fanart-sort" / "ml-venv"
+        (venv / "bin").mkdir(parents=True)
+        os.environ["CIS_ML_ENV"] = ""
 
         with mock.patch.object(
             migrate.os, "replace", side_effect=OSError("busy")
@@ -211,8 +359,6 @@ class MigrateTests(unittest.TestCase):
             migrate.migrate_legacy_paths()
 
         self.assertEqual(os.environ.get("CIS_ML_ENV"), str(venv))
-        self.assertTrue(venv.is_dir())
-        self.assertFalse((self.data / "cis" / "ml-venv").exists())
 
     def test_env_override_skips_the_ml_environment(self):
         venv = self.data / "fanart-sort" / "ml-venv"

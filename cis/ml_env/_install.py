@@ -33,6 +33,7 @@ from .status import (
     InstallCancelled,
     InstallError,
     ProgressCallback,
+    _check_cancel,
 )
 
 
@@ -49,10 +50,6 @@ def _report(
     except Exception:
         # A broken progress callback must not break the installation.
         log(f"progress callback failed: {message}")
-
-def _check_cancel(cancel: threading.Event | None) -> None:
-    if cancel is not None and cancel.is_set():
-        raise InstallCancelled("dependency installation cancelled")
 
 def _terminate(process: subprocess.Popen[str]) -> None:
     try:

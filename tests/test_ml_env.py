@@ -1,4 +1,5 @@
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -53,6 +54,13 @@ class PathTests(unittest.TestCase):
         self.assertIn("onnxruntime", text)
 
 
+class PublicApiTests(unittest.TestCase):
+    def test_install_is_the_function_not_a_module(self):
+        self.assertTrue(callable(ml_env.install))
+        with self.assertRaises(ModuleNotFoundError):
+            importlib.import_module("cis.ml_env.install")
+
+
 class AutoInstallTests(unittest.TestCase):
     def test_default_enabled(self):
         with mock.patch.dict(os.environ, {}, clear=False):
@@ -81,6 +89,35 @@ class AutoInstallTests(unittest.TestCase):
         with mock.patch.dict(os.environ, {}, clear=False):
             os.environ.pop(ml_env.REEXEC_VAR, None)
             self.assertFalse(ml_env.reexec_attempted())
+
+    def test_legacy_auto_install_fallback(self):
+        with mock.patch.dict(
+            os.environ,
+            {"FANART_SORT_ML_AUTO_INSTALL": "0"},
+            clear=False,
+        ):
+            os.environ.pop(ml_env.AUTO_VAR, None)
+            self.assertFalse(ml_env.auto_install_enabled())
+
+    def test_current_auto_install_wins_over_legacy(self):
+        with mock.patch.dict(
+            os.environ,
+            {
+                ml_env.AUTO_VAR: "1",
+                "FANART_SORT_ML_AUTO_INSTALL": "0",
+            },
+            clear=False,
+        ):
+            self.assertTrue(ml_env.auto_install_enabled())
+
+    def test_legacy_reexec_fallback(self):
+        with mock.patch.dict(
+            os.environ,
+            {"FANART_SORT_ML_REEXEC": "1"},
+            clear=False,
+        ):
+            os.environ.pop(ml_env.REEXEC_VAR, None)
+            self.assertTrue(ml_env.reexec_attempted())
 
 
 class DistroTests(unittest.TestCase):
@@ -237,6 +274,122 @@ class ProbeTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 ml_env.reexec_if_ready("cis", ["a"])
             reexec.assert_called_once_with("cis", ["a"])
+
+
+class ReexecTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        root = Path(self.temp.name)
+        self.env_dir = root / "env"
+        (self.env_dir / "bin").mkdir(parents=True)
+        (self.env_dir / "pyvenv.cfg").write_text("", encoding="utf-8")
+        self.python = self.env_dir / "bin" / "python"
+        self.python.write_text("", encoding="utf-8")
+        self.python.chmod(0o755)
+        patcher = mock.patch.dict(
+            os.environ,
+            {
+                ml_env.ENV_VAR: str(self.env_dir),
+                "XDG_CACHE_HOME": str(root / "cache"),
+            },
+            clear=False,
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        for name in (
+            "FANART_SORT_ML_ENV",
+            "FANART_SORT_ML_REEXEC",
+            ml_env.REEXEC_VAR,
+        ):
+            os.environ.pop(name, None)
+
+    def test_can_import_gtk_success(self):
+        result = subprocess.CompletedProcess([], 0, "ok", "")
+        with mock.patch.object(
+            status_module, "_run_quiet", return_value=result
+        ) as run:
+            self.assertEqual(
+                restart_module._can_import_gtk(self.python), (True, "")
+            )
+
+        command = run.call_args.args[0]
+        self.assertEqual(command[0], str(self.python))
+        self.assertIn("require_version('Gtk', '4.0')", command[2])
+        self.assertEqual(run.call_args.kwargs["timeout"], 30)
+        self.assertTrue(run.call_args.kwargs["clean_env"])
+
+    def test_can_import_gtk_failure_prefers_stderr(self):
+        result = subprocess.CompletedProcess([], 1, "stdout", "stderr\n")
+        with mock.patch.object(
+            status_module, "_run_quiet", return_value=result
+        ):
+            ok, detail = restart_module._can_import_gtk(self.python)
+
+        self.assertFalse(ok)
+        self.assertEqual(detail, "stderr")
+
+    def test_can_import_gtk_failure_falls_back_to_truncated_stdout(self):
+        result = subprocess.CompletedProcess([], 1, "x" * 1500, "")
+        with mock.patch.object(
+            status_module, "_run_quiet", return_value=result
+        ):
+            ok, detail = restart_module._can_import_gtk(self.python)
+
+        self.assertFalse(ok)
+        self.assertEqual(detail, "x" * 1000)
+
+    def test_reexec_runs_the_private_interpreter(self):
+        result = subprocess.CompletedProcess([], 0, "", "")
+        execve = mock.Mock(side_effect=OSError("stop"))
+        with mock.patch.object(
+            status_module, "_run_quiet", return_value=result
+        ) as run, mock.patch.object(
+            restart_module.os, "execve", execve
+        ):
+            with self.assertRaises(ml_env.MlEnvError):
+                restart_module.reexec("cis", ["a", "b"])
+
+        run.assert_called_once()
+        execve.assert_called_once()
+        path, command, env = execve.call_args.args
+        self.assertEqual(path, str(self.python))
+        self.assertEqual(
+            command, [str(self.python), "-m", "cis", "a", "b"]
+        )
+        self.assertEqual(env[ml_env.REEXEC_VAR], "1")
+        repo_root = Path(restart_module.__file__).resolve().parents[2]
+        self.assertEqual(env["PYTHONPATH"], str(repo_root))
+        self.assertNotIn("PYTHONHOME", env)
+        self.assertNotIn("VIRTUAL_ENV", env)
+
+    def test_reexec_without_env_python_raises(self):
+        self.python.unlink()
+        with self.assertRaises(ml_env.MlEnvError):
+            restart_module.reexec("cis", [])
+
+    def test_app_restart_supported_requires_env_python(self):
+        self.python.unlink()
+        self.assertFalse(restart_module.app_restart_supported())
+
+    def test_app_restart_supported_checks_gtk(self):
+        for code, expected in ((0, True), (1, False)):
+            with self.subTest(code=code):
+                result = subprocess.CompletedProcess([], code, "", "no gtk")
+                with mock.patch.object(
+                    status_module, "_run_quiet", return_value=result
+                ):
+                    self.assertEqual(
+                        restart_module.app_restart_supported(), expected
+                    )
+
+    def test_app_restart_supported_handles_probe_error(self):
+        with mock.patch.object(
+            status_module,
+            "_run_quiet",
+            side_effect=ml_env.InstallError("no python"),
+        ):
+            self.assertFalse(restart_module.app_restart_supported())
 
 
 class EnsureTests(unittest.TestCase):

@@ -17,6 +17,7 @@ from . import ml_env
 from .core import APP_DISPLAY_NAME, MoveRecord, find_images, resolve_path
 from .preferences import Settings, load_settings, save_settings
 from .source_tree import SourceTreePanel
+from .ui.accessibility import set_accessible_label
 from .ui.clip_dialog import _ClipDialogMixin
 from .ui.clip_filters import _ClipFiltersMixin
 from .ui.clip_maintenance import _ClipMaintenanceMixin
@@ -244,12 +245,7 @@ class MainWindow(
 
     @staticmethod
     def _set_accessible_label(widget: Gtk.Widget, text: str) -> None:
-        try:
-            widget.update_property(
-                [Gtk.AccessibleProperty.LABEL], [text]
-            )
-        except (AttributeError, TypeError):
-            pass
+        set_accessible_label(widget, text)
 
     def _on_rescan_clicked(self, _button: Gtk.Button) -> None:
         self.refresh_files()

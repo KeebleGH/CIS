@@ -14,6 +14,7 @@ from gi.repository import Adw, Gio, GLib, Gtk
 
 from ..core import is_within, resolve_path
 from ..preferences import Settings
+from .accessibility import set_accessible_label
 
 class _ClipFiltersMixin:
     """CLIP destination folder filters.
@@ -329,12 +330,7 @@ class _ClipFiltersMixin:
         button.add_css_class("flat")
         button.add_css_class("error")
         button.set_tooltip_text(tooltip)
-        try:
-            button.update_property(
-                [Gtk.AccessibleProperty.LABEL], [tooltip]
-            )
-        except (AttributeError, TypeError):
-            pass
+        set_accessible_label(button, tooltip)
         button.connect("clicked", lambda _button: handler())
         return button
 

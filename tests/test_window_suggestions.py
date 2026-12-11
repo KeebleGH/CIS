@@ -26,7 +26,6 @@ from window_helpers import (
     inspect,
     mock,
     resolve_path,
-    sorting_module,
     suggestion_panel_module,
     tempfile,
     threading,
@@ -961,7 +960,7 @@ class CacheRelocationTests(unittest.TestCase):
         suggestions.relocate_error = OSError("cache unavailable")
         window = self.make_window(suggestions)
 
-        with mock.patch.object(sorting_module.ml_env, "log"):
+        with mock.patch("cis.ml_env.log"):
             MainWindow._move_to(window, self.target)
 
         self.assertTrue((self.target / "a.jpg").is_file())
@@ -1068,7 +1067,7 @@ class CacheRelocationTests(unittest.TestCase):
         window.sorted_count = 1
         window._undo_stack = [MoveRecord(self.image, destination)]
 
-        with mock.patch.object(sorting_module.ml_env, "log"):
+        with mock.patch("cis.ml_env.log"):
             MainWindow.undo_last(window)
 
         self.assertTrue(self.image.is_file())
