@@ -14,7 +14,7 @@ try:
     import gi
 
     gi.require_version("Gtk", "4.0")
-    from gi.repository import Gio
+    from gi.repository import Gio, Gtk
 
     from fanartsort.dest_tree import DestTreePanel
     from fanartsort.source_tree import FolderTreePanel
@@ -60,11 +60,15 @@ class FakeContent:
 
 
 class FakeSelection:
-    def __init__(self):
+    def __init__(self, item=None):
         self.model = object()
+        self.item = item
 
     def set_model(self, model):
         self.model = model
+
+    def get_item(self, _position):
+        return self.item
 
 
 @unittest.skipIf(DestTreePanel is None, "GTK is not available")
@@ -200,15 +204,243 @@ class DestTreeClickTests(unittest.TestCase):
     def panel(self):
         return DestTreePanel.__new__(DestTreePanel)
 
-    def click(self, panel, row, n_press=1):
-        DestTreePanel._on_content_clicked(
-            panel, None, n_press, 0.0, 0.0, FakeContent(row)
-        )
+    def deferred_panel(self, opened, rerooted):
+        panel = self.panel()
+        panel._on_folder_activated = opened.append
+        panel._on_folder_double_activated = rerooted.append
+        panel._pending_click = None
+        return panel
 
-    def test_first_click_moves_the_image_without_toggling(self):
+    def click(self, panel, row, n_press=1, gesture=None):
+        if gesture is None:
+            gesture = object()
+        DestTreePanel._on_content_clicked(
+            panel, gesture, n_press, 0.0, 0.0, FakeContent(row)
+        )
+        return gesture
+
+    def stopped(self, panel, gesture):
+        FolderTreePanel._on_gesture_stopped(panel, gesture)
+
+    def cancelled(self, panel, gesture):
+        FolderTreePanel._on_gesture_cancelled(panel, gesture, None)
+
+    def activate(self, panel, row):
+        panel.selection = FakeSelection(row)
+        DestTreePanel._on_row_activate(panel, None, 0)
+
+    def tree_row(self, info):
+        store = Gio.ListStore.new(Gio.FileInfo)
+        store.append(info)
+        model = Gtk.TreeListModel.new(
+            store, False, False, lambda _info: None
+        )
+        return model.get_item(0)
+
+    def test_first_click_waits_for_the_double_click_window(self):
+        opened = []
+        rerooted = []
+        panel = self.deferred_panel(opened, rerooted)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp) / "Art"
+            folder.mkdir()
+            row = FakeRow(info=file_info("Art", path=folder))
+
+            gesture = self.click(panel, row)
+
+            self.assertEqual(opened, [])
+            self.assertEqual(rerooted, [])
+
+            self.stopped(panel, gesture)
+
+        self.assertEqual(opened, [folder])
+        self.assertEqual(rerooted, [])
+        self.assertFalse(row.expanded)
+        self.assertEqual(row.set_calls, [])
+
+    def test_double_click_reroots_without_moving(self):
+        opened = []
+        rerooted = []
+        panel = self.deferred_panel(opened, rerooted)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp) / "Art"
+            folder.mkdir()
+            row = FakeRow(info=file_info("Art", path=folder))
+
+            gesture = self.click(panel, row)
+            self.click(panel, row, n_press=2, gesture=gesture)
+            self.stopped(panel, gesture)
+
+        self.assertEqual(opened, [])
+        self.assertEqual(rerooted, [folder])
+
+    def test_clicking_another_row_flushes_the_held_send_first(self):
+        opened = []
+        rerooted = []
+        panel = self.deferred_panel(opened, rerooted)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            folder_a = Path(tmp) / "Art"
+            folder_a.mkdir()
+            folder_b = Path(tmp) / "Other"
+            folder_b.mkdir()
+            row_a = FakeRow(info=file_info("Art", path=folder_a))
+            row_b = FakeRow(info=file_info("Other", path=folder_b))
+
+            gesture_a = self.click(panel, row_a)
+            gesture_b = self.click(panel, row_b)
+
+            self.assertEqual(opened, [folder_a])
+
+            self.stopped(panel, gesture_a)
+            self.assertEqual(opened, [folder_a])
+
+            self.stopped(panel, gesture_b)
+
+        self.assertEqual(opened, [folder_a, folder_b])
+        self.assertEqual(rerooted, [])
+
+    def test_stopped_from_a_different_gesture_keeps_the_held_send(self):
+        opened = []
+        rerooted = []
+        panel = self.deferred_panel(opened, rerooted)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp) / "Art"
+            folder.mkdir()
+            row = FakeRow(info=file_info("Art", path=folder))
+
+            gesture = self.click(panel, row)
+
+            self.stopped(panel, object())
+            self.assertEqual(opened, [])
+
+            self.stopped(panel, gesture)
+
+        self.assertEqual(opened, [folder])
+        self.assertEqual(rerooted, [])
+
+    def test_cancel_drops_the_held_click_without_sending(self):
+        opened = []
+        rerooted = []
+        panel = self.deferred_panel(opened, rerooted)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp) / "Art"
+            folder.mkdir()
+            row = FakeRow(info=file_info("Art", path=folder))
+
+            gesture = self.click(panel, row)
+            self.cancelled(panel, gesture)
+            self.stopped(panel, gesture)
+
+        self.assertEqual(opened, [])
+        self.assertEqual(rerooted, [])
+        self.assertIsNone(panel._pending_click)
+
+    def test_cancel_from_another_gesture_keeps_the_held_click(self):
+        opened = []
+        rerooted = []
+        panel = self.deferred_panel(opened, rerooted)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp) / "Art"
+            folder.mkdir()
+            row = FakeRow(info=file_info("Art", path=folder))
+
+            gesture = self.click(panel, row)
+            self.cancelled(panel, object())
+            self.assertEqual(opened, [])
+
+            self.stopped(panel, gesture)
+
+        self.assertEqual(opened, [folder])
+        self.assertEqual(rerooted, [])
+
+    def test_double_clicking_another_row_flushes_then_reroots(self):
+        opened = []
+        rerooted = []
+        panel = self.deferred_panel(opened, rerooted)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            folder_a = Path(tmp) / "Art"
+            folder_a.mkdir()
+            folder_b = Path(tmp) / "Other"
+            folder_b.mkdir()
+            row_a = FakeRow(info=file_info("Art", path=folder_a))
+            row_b = self.tree_row(file_info("Other", path=folder_b))
+
+            self.click(panel, row_a)
+            gesture_b = self.click(panel, row_b)
+            self.cancelled(panel, gesture_b)
+            self.activate(panel, row_b)
+            self.stopped(panel, gesture_b)
+
+        self.assertEqual(opened, [folder_a])
+        self.assertEqual(rerooted, [folder_b])
+        self.assertIsNone(panel._pending_click)
+
+    def test_row_activate_uses_the_double_click_policy(self):
+        opened = []
+        rerooted = []
+        panel = self.deferred_panel(opened, rerooted)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp) / "Art"
+            folder.mkdir()
+            row = self.tree_row(file_info("Art", path=folder))
+            panel._pending_click = (folder, object())
+
+            self.activate(panel, row)
+
+        self.assertEqual(opened, [])
+        self.assertEqual(rerooted, [folder])
+        self.assertIsNone(panel._pending_click)
+
+    def test_row_activate_flushes_another_rows_held_click_first(self):
+        opened = []
+        rerooted = []
+        panel = self.deferred_panel(opened, rerooted)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            folder_a = Path(tmp) / "Art"
+            folder_a.mkdir()
+            folder_b = Path(tmp) / "Other"
+            folder_b.mkdir()
+            row_a = FakeRow(info=file_info("Art", path=folder_a))
+            row_b = self.tree_row(file_info("Other", path=folder_b))
+
+            self.click(panel, row_a)
+            self.activate(panel, row_b)
+
+        self.assertEqual(opened, [folder_a])
+        self.assertEqual(rerooted, [folder_b])
+        self.assertIsNone(panel._pending_click)
+
+    def test_row_activate_without_a_double_policy_activates_the_row(self):
         panel = self.panel()
         opened = []
         panel._on_folder_activated = opened.append
+        panel._on_folder_double_activated = None
+        panel._pending_click = None
+
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp) / "Art"
+            folder.mkdir()
+            row = self.tree_row(file_info("Art", path=folder))
+
+            self.activate(panel, row)
+
+        self.assertEqual(opened, [folder])
+
+    def test_legacy_policy_sends_on_click_without_waiting(self):
+        panel = self.panel()
+        opened = []
+        panel._on_folder_activated = opened.append
+        panel._on_folder_double_activated = None
+        panel._pending_click = None
 
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp) / "Art"
@@ -216,39 +448,10 @@ class DestTreeClickTests(unittest.TestCase):
             row = FakeRow(info=file_info("Art", path=folder))
 
             self.click(panel, row)
-
-        self.assertEqual(opened, [folder])
-        self.assertFalse(row.expanded)
-        self.assertEqual(row.set_calls, [])
-
-    def test_second_release_activates_again(self):
-        panel = self.panel()
-        opened = []
-        panel._on_folder_activated = opened.append
-
-        with tempfile.TemporaryDirectory() as tmp:
-            folder = Path(tmp) / "Art"
-            folder.mkdir()
-            row = FakeRow(info=file_info("Art", path=folder))
-
-            self.click(panel, row, n_press=2)
-
-        self.assertEqual(opened, [folder])
-
-    def test_double_click_activates_twice(self):
-        panel = self.panel()
-        opened = []
-        panel._on_folder_activated = opened.append
-
-        with tempfile.TemporaryDirectory() as tmp:
-            folder = Path(tmp) / "Art"
-            folder.mkdir()
-            row = FakeRow(info=file_info("Art", path=folder))
-
-            self.click(panel, row, n_press=1)
             self.click(panel, row, n_press=2)
 
         self.assertEqual(opened, [folder, folder])
+        self.assertIsNone(panel._pending_click)
 
     def test_chevron_expansion_does_not_move_an_image(self):
         panel = self.panel()
@@ -263,10 +466,23 @@ class DestTreeClickTests(unittest.TestCase):
 
     def test_clicking_without_a_bound_row_is_harmless(self):
         panel = self.panel()
+        opened = []
+        panel._on_folder_activated = opened.append
+        panel._on_folder_double_activated = lambda _path: None
+        panel._pending_click = None
 
-        DestTreePanel._on_content_clicked(
-            panel, None, 1, 0.0, 0.0, FakeContent(None)
-        )
+        gesture = self.click(panel, None)
+        self.stopped(panel, gesture)
+
+        self.assertEqual(opened, [])
+        self.assertIsNone(panel._pending_click)
+
+        held = Path("/tmp/held")
+        panel._pending_click = (held, object())
+        self.click(panel, None)
+
+        self.assertEqual(opened, [held])
+        self.assertIsNone(panel._pending_click)
 
     def test_activating_a_row_opens_its_folder(self):
         panel = self.panel()
@@ -293,16 +509,23 @@ class DestTreeClickTests(unittest.TestCase):
 
         self.assertEqual(opened, [])
 
-    def test_dest_panel_disables_activate_without_a_click_policy(self):
+    def test_dest_panel_connects_activate_for_the_double_click_policy(self):
+        double_activated = lambda _path: None
         with mock.patch.object(
             FolderTreePanel, "__init__", return_value=None
         ) as init:
             panel = DestTreePanel.__new__(DestTreePanel)
             DestTreePanel.__init__(
-                panel, on_folder_activated=lambda _path: None
+                panel,
+                on_folder_activated=lambda _path: None,
+                on_folder_double_activated=double_activated,
             )
 
-        self.assertFalse(init.call_args.kwargs["connect_activate"])
+        self.assertTrue(init.call_args.kwargs["connect_activate"])
+        self.assertIs(
+            init.call_args.kwargs["on_folder_double_activated"],
+            double_activated,
+        )
         self.assertNotIn("first_release_only", init.call_args.kwargs)
 
     def test_setting_a_root_builds_the_model_chain(self):

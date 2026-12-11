@@ -1416,7 +1416,8 @@ class MainWindow(Adw.ApplicationWindow):
         self.folder_stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
 
         self.dest_tree = DestTreePanel(
-            on_folder_activated=self._move_to
+            on_folder_activated=self._move_to,
+            on_folder_double_activated=self._on_dest_tree_double_activated,
         )
         self.folder_stack.add_named(self.dest_tree, "tree")
 
@@ -1476,7 +1477,10 @@ class MainWindow(Adw.ApplicationWindow):
         self.sidebar.append(self.undo_button)
 
         hint = Gtk.Label(
-            label="Click a folder to move the current image there.",
+            label=(
+                "Click a folder to move the current image there; "
+                "double-click to sort inside it."
+            ),
             xalign=0.0,
             wrap=True,
         )
@@ -1751,6 +1755,10 @@ class MainWindow(Adw.ApplicationWindow):
             # edit entry carrying an error highlight into crumbs mode.
             self.dest_breadcrumb.clear_error()
         return accepted
+
+    def _on_dest_tree_double_activated(self, path: Path) -> None:
+        """Re-root the destination tree on a double-clicked folder row."""
+        self._on_dest_crumb_activated(path)
 
     def _apply_dest_root(self, path: Path, from_user: bool) -> bool:
         path = path.expanduser()

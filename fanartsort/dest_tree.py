@@ -6,8 +6,10 @@ currently being sorted, and guards against symlinks that point back to the
 directory being listed or to one of its ancestors.  Those links would
 otherwise let lazy expansion walk upward forever.
 
-Use the row's chevron to expand or collapse it.  A click on the row content
-moves the current image into that folder.
+Use the row's chevron to expand or collapse it.  A single click on the row
+content moves the current image into that folder; the send is held until GTK's
+double-click window closes so a double click is not misread as a move.  A
+double click re-roots the tree on the clicked folder without moving the image.
 """
 
 from __future__ import annotations
@@ -48,10 +50,12 @@ class DestTreePanel(FolderTreePanel):
         self,
         *,
         on_folder_activated: Callable[[Path], None],
+        on_folder_double_activated: Callable[[Path], None],
     ) -> None:
         super().__init__(
             on_folder_activated=on_folder_activated,
-            connect_activate=False,
+            connect_activate=True,
+            on_folder_double_activated=on_folder_double_activated,
         )
         self._root: Path | None = None
         self._excluded: Path | None = None

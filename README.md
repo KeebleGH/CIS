@@ -18,15 +18,18 @@
 Open the folder full of unsorted images. Fanart Sorter shows them one at a
 time and provides a tree of the character folders in your collection. Use a
 folder's chevron to expand or collapse it; single click a folder to move the
-image there and advance to the next one.
+image there and advance to the next one, or double click it to sort inside it.
 
 - **Source folder tree:** a collapsible panel on the left shows the folders in
   your Home directory; click a folder to sort the images directly inside it.
   The breadcrumb bar above it opens any ancestor as the source folder.
 - **Destination folder tree:** the right sidebar shows the folders inside your
   destination. Use the chevron to expand or collapse a folder; single click a
-  folder to move the current image into it. The breadcrumb bar above it
-  re-roots the destination when you click an ancestor folder.
+  folder to move the current image into it. The send waits out the
+  double-click window, so a double click is never misread as a move: double
+  click a folder instead to make it the new destination, or press `Enter` on a
+  focused folder. The breadcrumb bar above it re-roots the destination when you
+  click an ancestor folder.
 - **Path bars:** folder paths show as clickable breadcrumbs with `/`
   separators; hover a segment to highlight it. When the path is too long for
   the bar, leading folders collapse into a `...` button that lists every hidden

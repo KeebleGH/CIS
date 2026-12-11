@@ -67,17 +67,23 @@ def sort_info(
 class FolderTreePanel(Gtk.Box):
     """Shared lazy folder-tree model and row plumbing."""
 
+    _on_folder_double_activated: Callable[[Path], None] | None = None
+    _pending_click: tuple[Path, object] | None = None
+
     def __init__(
         self,
         *,
         on_folder_activated: Callable[[Path], None],
         connect_activate: bool,
+        on_folder_double_activated: Callable[[Path], None] | None = None,
         spacing: int = 0,
     ) -> None:
         super().__init__(
             orientation=Gtk.Orientation.VERTICAL, spacing=spacing
         )
         self._on_folder_activated = on_folder_activated
+        self._on_folder_double_activated = on_folder_double_activated
+        self._pending_click = None
         self.root_list: Gtk.DirectoryList | None = None
         self.tree_model: Gtk.TreeListModel | None = None
 
@@ -188,6 +194,8 @@ class FolderTreePanel(Gtk.Box):
         gesture = Gtk.GestureClick()
         gesture.set_button(Gdk.BUTTON_PRIMARY)
         gesture.connect("released", self._on_content_clicked, content)
+        gesture.connect("stopped", self._on_gesture_stopped)
+        gesture.connect("cancel", self._on_gesture_cancelled)
         content.add_controller(gesture)
 
         expander.set_child(content)
@@ -217,33 +225,95 @@ class FolderTreePanel(Gtk.Box):
 
     def _on_content_clicked(
         self,
-        _gesture: Gtk.GestureClick,
-        _n_press: int,
+        gesture: Gtk.GestureClick,
+        n_press: int,
         _x: float,
         _y: float,
         content: Gtk.Box,
     ) -> None:
         row = content._folder_row
+        if self._on_folder_double_activated is None:
+            if row is not None:
+                self._activate_row(row)
+            return
+
+        if n_press >= 2:
+            pending = self._pending_click
+            if pending is not None:
+                if pending[1] is gesture:
+                    self._pending_click = None
+                else:
+                    self._flush_pending()
+            if row is not None:
+                path = self._row_path(row)
+                if path is not None:
+                    self._on_folder_double_activated(path)
+            return
+
+        self._flush_pending()
         if row is not None:
-            self._activate_row(row)
+            path = self._row_path(row)
+            if path is not None:
+                self._pending_click = (path, gesture)
+
+    def _on_gesture_stopped(self, gesture: Gtk.GestureClick) -> None:
+        pending = self._pending_click
+        if pending is None or pending[1] is not gesture:
+            return
+        self._pending_click = None
+        self._on_folder_activated(pending[0])
+
+    def _on_gesture_cancelled(
+        self, gesture: Gtk.GestureClick, _sequence
+    ) -> None:
+        pending = self._pending_click
+        if pending is not None and pending[1] is gesture:
+            self._pending_click = None
+
+    def _flush_pending(self) -> None:
+        pending = self._pending_click
+        self._pending_click = None
+        if pending is not None:
+            self._on_folder_activated(pending[0])
 
     def _on_row_activate(
         self, _view: Gtk.ListView, position: int
     ) -> None:
         row = self.selection.get_item(position)
-        if isinstance(row, Gtk.TreeListRow):
+        if not isinstance(row, Gtk.TreeListRow):
+            return
+        if self._on_folder_double_activated is None:
             self._activate_row(row)
+            return
 
-    def _activate_row(self, row: Gtk.TreeListRow) -> None:
+        path = self._row_path(row)
+        pending = self._pending_click
+        if pending is not None:
+            if path is not None and pending[0] == path:
+                self._pending_click = None
+            else:
+                self._flush_pending()
+        if path is not None:
+            self._on_folder_double_activated(path)
+
+    def _row_path(self, row: Gtk.TreeListRow | None) -> Path | None:
+        if row is None:
+            return None
         info = row.get_item()
         if not isinstance(info, Gio.FileInfo):
-            return
+            return None
         file_obj = info.get_attribute_object("standard::file")
         if not isinstance(file_obj, Gio.File):
-            return
+            return None
         path = file_obj.get_path()
+        if path is None:
+            return None
+        return Path(path)
+
+    def _activate_row(self, row: Gtk.TreeListRow) -> None:
+        path = self._row_path(row)
         if path is not None:
-            self._on_folder_activated(Path(path))
+            self._on_folder_activated(path)
 
 
 class SourceTreePanel(FolderTreePanel):

@@ -2506,15 +2506,28 @@ class FolderTreeContractTests(unittest.TestCase):
         )
         self.assertEqual(shown_paths, [self.dest.resolve()])
 
+    def test_dest_tree_double_click_reuses_the_crumb_handler(self):
+        window = MainWindow.__new__(MainWindow)
+        window._on_dest_crumb_activated = mock.Mock(return_value=True)
+
+        MainWindow._on_dest_tree_double_activated(window, self.dest)
+
+        window._on_dest_crumb_activated.assert_called_once_with(self.dest)
+
     def test_sidebar_builds_the_tree_page_and_explains_the_clicks(self):
         source = inspect.getsource(MainWindow._build_sidebar)
 
         self.assertIn("DestTreePanel", source)
         self.assertIn('add_named(self.dest_tree, "tree")', source)
         self.assertIn(
-            "Click a folder to move the current image there.", source
+            "Click a folder to move the current image there;", source
         )
-        self.assertNotIn("double-click", source)
+        self.assertIn("double-click to sort inside it.", source)
+        self.assertIn(
+            "on_folder_double_activated=self._on_dest_tree_double_activated",
+            source,
+        )
+        self.assertIn("double-click", source)
 
 
 @unittest.skipIf(MainWindow is None, "GTK/libadwaita is not available")
