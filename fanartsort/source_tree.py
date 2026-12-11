@@ -69,6 +69,7 @@ class FolderTreePanel(Gtk.Box):
 
     _on_folder_double_activated: Callable[[Path], None] | None = None
     _pending_click: tuple[Path, object] | None = None
+    _restore_token = 0
 
     def __init__(
         self,
@@ -84,6 +85,8 @@ class FolderTreePanel(Gtk.Box):
         self._on_folder_activated = on_folder_activated
         self._on_folder_double_activated = on_folder_double_activated
         self._pending_click = None
+        self._restore_token = 0
+        self._restore_paths: list[Path] = []
         self.root_list: Gtk.DirectoryList | None = None
         self.tree_model: Gtk.TreeListModel | None = None
 
@@ -171,6 +174,259 @@ class FolderTreePanel(Gtk.Box):
         if not has_visible_subfolder(Path(path)):
             return None
         return self._make_child_model(file_obj)
+
+    # -- Expansion state --------------------------------------------------
+
+    def collect_expanded_paths(self) -> list[Path]:
+        """Return expanded row paths, including restores still in flight."""
+
+        model = getattr(self, "tree_model", None)
+        paths: list[Path] = []
+        if model is not None:
+            self._collect_expanded_rows(model, paths)
+        for path in getattr(self, "_restore_paths", []):
+            path = Path(path)
+            if path not in paths:
+                paths.append(path)
+        return paths
+
+    def _collect_expanded_rows(self, model, paths: list[Path]) -> None:
+        """Append the paths of expanded rows below *model* to *paths*."""
+
+        try:
+            count = model.get_n_items()
+        except AttributeError:
+            return
+        for position in range(count):
+            row = model.get_item(position)
+            if not self._is_tree_row(row):
+                continue
+            if not row.get_expanded():
+                continue
+            path = self._row_path(row)
+            if path is not None:
+                paths.append(path)
+            # GTK only creates child models for expanded rows, so this also
+            # finds expanded descendants without loading anything new.
+            children = row.get_children()
+            if children is not None:
+                self._collect_expanded_rows(children, paths)
+
+    def restore_expanded_paths(
+        self, paths: list[Path], root: Path
+    ) -> None:
+        """Re-expand *paths* that lie below *root* as their rows load.
+
+        The rows are expanded one level at a time because ``Gtk.DirectoryList``
+        fills lazy child models asynchronously.  A newer restore cancels any
+        walks still in flight.
+        """
+
+        self.cancel_expansion_restore()
+        token = self._restore_token
+        if self.tree_model is None:
+            return
+
+        root = Path(root)
+        for path in paths:
+            path = Path(path)
+            try:
+                relative = path.relative_to(root)
+            except ValueError:
+                continue
+            if not relative.parts:
+                continue
+            if path in self._restore_paths:
+                continue
+            self._restore_paths.append(path)
+            GLib.timeout_add(
+                0,
+                self._restore_step,
+                token,
+                path,
+                relative.parts,
+                0,
+                0,
+                [],
+            )
+
+    def cancel_expansion_restore(self) -> None:
+        """Invalidate in-flight restores and forget their recorded paths."""
+
+        self._restore_token += 1
+        self._restore_paths = []
+
+    def _restore_step(
+        self,
+        token: int,
+        path: Path,
+        parts: tuple[str, ...],
+        depth: int,
+        attempts: int,
+        rows: list[Gtk.TreeListRow],
+    ) -> bool:
+        if token != self._restore_token:
+            return False
+        if self.tree_model is None or depth >= len(parts):
+            self._finish_restore(path)
+            return False
+
+        if depth == 0:
+            root = path.parents[len(parts) - 1]
+            row = self._find_row_by_path(
+                self.tree_model, root.joinpath(parts[0])
+            )
+        else:
+            parent = rows[depth - 1]
+            if not parent.get_expanded():
+                parent.set_expanded(True)
+            children = parent.get_children()
+            if children is None:
+                return self._retry_restore(
+                    token, path, parts, depth, attempts, rows
+                )
+            row = self._find_child_row(parent, children, parts[depth])
+
+        if row is None:
+            if depth == 0 and self.root_list is not None:
+                if (
+                    not self.root_list.is_loading()
+                    and attempts >= 2
+                ):
+                    self._finish_restore(path)
+                    return False
+            return self._retry_restore(
+                token, path, parts, depth, attempts, rows
+            )
+
+        if len(rows) > depth:
+            rows[depth] = row
+        else:
+            rows.append(row)
+
+        if depth < len(parts) - 1:
+            if not row.is_expandable():
+                self._finish_restore(path)
+                return False
+            if not row.get_expanded():
+                row.set_expanded(True)
+            GLib.timeout_add(
+                _REVEAL_RETRY_MS,
+                self._restore_step,
+                token,
+                path,
+                parts,
+                depth + 1,
+                0,
+                rows,
+            )
+            return False
+
+        if row.is_expandable() and not row.get_expanded():
+            row.set_expanded(True)
+        self._finish_restore(path)
+        return False
+
+    def _retry_restore(
+        self,
+        token: int,
+        path: Path,
+        parts: tuple[str, ...],
+        depth: int,
+        attempts: int,
+        rows: list[Gtk.TreeListRow],
+    ) -> bool:
+        if attempts >= _REVEAL_MAX_ATTEMPTS:
+            self._finish_restore(path)
+            return False
+        GLib.timeout_add(
+            _REVEAL_RETRY_MS,
+            self._restore_step,
+            token,
+            path,
+            parts,
+            depth,
+            attempts + 1,
+            rows,
+        )
+        return False
+
+    def _finish_restore(self, path: Path) -> None:
+        """Drop *path* from the set of restores still waiting to apply."""
+
+        pending = getattr(self, "_restore_paths", None)
+        if pending is not None and path in pending:
+            pending.remove(path)
+
+    def _find_row_by_path(
+        self, model, path: Path
+    ) -> Gtk.TreeListRow | None:
+        """Return the row backed by *path* in the flattened tree model."""
+
+        try:
+            count = model.get_n_items()
+        except AttributeError:
+            return None
+        target = Path(path)
+        for position in range(count):
+            row = model.get_item(position)
+            if not self._is_tree_row(row):
+                continue
+            if self._row_path(row) == target:
+                return row
+        return None
+
+    @staticmethod
+    def _is_tree_row(item) -> bool:
+        """True when *item* behaves like a ``Gtk.TreeListRow``."""
+
+        return isinstance(item, Gtk.TreeListRow) or (
+            hasattr(item, "get_item") and hasattr(item, "get_expanded")
+        )
+
+    @staticmethod
+    def _find_row(model, name: str) -> Gtk.TreeListRow | None:
+        try:
+            count = model.get_n_items()
+        except AttributeError:
+            return None
+        for position in range(count):
+            item = model.get_item(position)
+            if not FolderTreePanel._is_tree_row(item):
+                continue
+            info = item.get_item()
+            if (
+                isinstance(info, Gio.FileInfo)
+                and info.get_name() == name
+            ):
+                return item
+        return None
+
+    @staticmethod
+    def _find_child_row(
+        parent: Gtk.TreeListRow, model, name: str
+    ) -> Gtk.TreeListRow | None:
+        """Find a child row by name.
+
+        Depending on the GTK version, ``TreeListRow.get_children()`` exposes
+        either ``Gtk.TreeListRow`` items or the raw child model items.  Match
+        either shape and use ``get_child_row()`` for the wrapped result.
+        """
+
+        try:
+            count = model.get_n_items()
+        except AttributeError:
+            return None
+        for position in range(count):
+            item = model.get_item(position)
+            if FolderTreePanel._is_tree_row(item):
+                item = item.get_item()
+            if (
+                isinstance(item, Gio.FileInfo)
+                and item.get_name() == name
+            ):
+                return parent.get_child_row(position)
+        return None
 
     # -- Row rendering ----------------------------------------------------
 
@@ -519,47 +775,3 @@ class SourceTreePanel(FolderTreePanel):
             attempts + 1,
         )
         return False
-
-    @staticmethod
-    def _find_row(model, name: str) -> Gtk.TreeListRow | None:
-        try:
-            count = model.get_n_items()
-        except AttributeError:
-            return None
-        for position in range(count):
-            item = model.get_item(position)
-            if not isinstance(item, Gtk.TreeListRow):
-                continue
-            info = item.get_item()
-            if (
-                isinstance(info, Gio.FileInfo)
-                and info.get_name() == name
-            ):
-                return item
-        return None
-
-    @staticmethod
-    def _find_child_row(
-        parent: Gtk.TreeListRow, model, name: str
-    ) -> Gtk.TreeListRow | None:
-        """Find a child row by name.
-
-        Depending on the GTK version, ``TreeListRow.get_children()`` exposes
-        either ``Gtk.TreeListRow`` items or the raw child model items.  Match
-        either shape and use ``get_child_row()`` for the wrapped result.
-        """
-
-        try:
-            count = model.get_n_items()
-        except AttributeError:
-            return None
-        for position in range(count):
-            item = model.get_item(position)
-            if isinstance(item, Gtk.TreeListRow):
-                item = item.get_item()
-            if (
-                isinstance(item, Gio.FileInfo)
-                and item.get_name() == name
-            ):
-                return parent.get_child_row(position)
-        return None
