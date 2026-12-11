@@ -2,12 +2,10 @@
   <img src="docs/icon.png" width="96" alt="CIS icon">
 </p>
 
-<h1 align="center">CIS</h1>
+<h1 align="center">CLIP Image Sorter (CIS)</h1>
 
-<p align="center">CLIP Image Sorter</p>
 
 <p align="center">
-  <strong>One image. One click. The right character folder.</strong><br>
   A small GTK4 app for sorting a folder of unsorted images.
 </p>
 
@@ -15,11 +13,14 @@
   <img src="docs/screenshot.jpg" alt="CIS sorting a folder of images" width="900">
 </p>
 
+## CAUTION
+Hello! If you came across this randomly, just a word of caution. This is an extremely vibecoded personal project I worked on. I thought I'd make it public as I couldn't find any other app like this. But expect issues. With that out of the way, I hope you like it!
+
 ## Features
 
 - **One image at a time:** click a folder to move the image there and jump to
   the next one. Double click a folder to browse inside it.
-- **Smart suggestions (optional):** local CLIP AI suggests the five folders
+- **Smart suggestions (optional):** local [`CLIP AI`](https://huggingface.co/Xenova/clip-vit-base-patch32) suggests the five folders
   that best match the image. Nothing is uploaded.
 - **Search or create:** type to find any folder, or press `Enter` to create a
   new one.
@@ -27,17 +28,7 @@
   take back the last move.
 - **Safe:** images are only moved, never edited or overwritten — a name clash
   becomes `name (2).jpg`.
-
-Your folder names are the categories:
-
-```text
-haikyuu/
-├── Unsorted/              ← open this folder
-├── Hinata Shoyo/          ← click to move the image here
-├── Tobio Kageyama/
-└── Karasuno/
-```
-
+  
 ## Install
 
 You need Linux, Python 3.10+, GTK 4, and libadwaita 1.5+.
