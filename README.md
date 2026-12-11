@@ -79,8 +79,8 @@ You need Linux, Python 3.10+, GTK 4, and libadwaita 1.5 or newer.
 Clone the repository, then install it for your user:
 
 ```bash
-git clone https://github.com/KeebleGH/Fanart-sorter.git
-cd Fanart-sorter
+git clone https://github.com/KeebleGH/CIS.git
+cd CIS
 ./scripts/install.sh
 ```
 
