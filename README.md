@@ -6,7 +6,7 @@
 
 
 <p align="center">
-  A small GTK4 app for sorting a folder of unsorted images.
+  A Linux app for sorting images
 </p>
 
 <p align="center">
