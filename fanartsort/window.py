@@ -154,8 +154,7 @@ class MainWindow(Adw.ApplicationWindow):
         self.connect("close-request", self._on_close_request)
         self.connect("destroy", self._on_destroy)
 
-        if initial_folder is not None:
-            self.load_folder(initial_folder)
+        self._restore_last_folders(initial_folder)
 
     # -- Preferences ------------------------------------------------------
 
@@ -176,6 +175,36 @@ class MainWindow(Adw.ApplicationWindow):
             save_settings(self._settings)
         except Exception as exc:  # noqa: BLE001 - preferences are optional
             ml_env.log(f"cannot save settings: {exc}")
+
+    def _restore_last_folders(self, initial_folder: Path | None) -> None:
+        """Open the previous session's source and destination folders."""
+
+        def usable(value: str | None) -> Path | None:
+            # Persisted folders are already absolute and resolved.  Do not
+            # expand "~" here: a hand-edited value such as "~nosuchuser/x"
+            # makes expanduser() raise before the is_dir() guard can skip it.
+            if not value:
+                return None
+            try:
+                path = Path(value)
+                return path if path.is_dir() else None
+            except (OSError, RuntimeError, ValueError):
+                return None
+
+        # Snapshot the destination before loading the source: loading may
+        # clear it when the on-screen destination is automatic.
+        saved_dest = usable(self._settings.last_dest_folder)
+        if initial_folder is not None:
+            self.load_folder(initial_folder)
+        else:
+            saved_source = usable(self._settings.last_source_folder)
+            if saved_source is not None:
+                self.load_folder(saved_source)
+
+        if self.folder is None or saved_dest is None:
+            return
+
+        self._apply_dest_root(saved_dest, from_user=True)
 
     # -- UI ---------------------------------------------------------------
 
@@ -1600,6 +1629,21 @@ class MainWindow(Adw.ApplicationWindow):
             self.folder_search.set_text("")
         self._prepare_dest_root(folder)
 
+        # Persist the pair the user is actually looking at.  An automatic
+        # destination is recomputed from the source on the next start, so
+        # clear any explicit destination left over from an earlier session.
+        if self._dest_root_auto or self.dest_root is None:
+            self._settings = replace(
+                self._settings,
+                last_source_folder=str(folder),
+                last_dest_folder=None,
+            )
+        else:
+            self._settings = replace(
+                self._settings, last_source_folder=str(folder)
+            )
+        self._save_preferences()
+
         if not images:
             self.sidebar.set_visible(False)
             self.empty_page.set_icon_name("folder-pictures-symbolic")
@@ -1782,6 +1826,11 @@ class MainWindow(Adw.ApplicationWindow):
             self.folder_search.set_text("")
         self.dest_breadcrumb.set_path(path)
         self._refresh_dest_folders()
+        if from_user:
+            self._settings = replace(
+                self._settings, last_dest_folder=str(path)
+            )
+            self._save_preferences()
         return True
 
     def _refresh_dest_folders(self) -> None:

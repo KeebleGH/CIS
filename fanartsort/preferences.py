@@ -24,11 +24,14 @@ class Settings:
     Folder filters are stored as absolute path strings.  Excluded folders are
     never scanned by CLIP; included folders re-enable a subfolder that would
     otherwise be covered by an exclusion.  Order is preserved and duplicates
-    are ignored.
+    are ignored.  The last source and destination folders are also stored so
+    the next run can reopen them.
     """
 
     clip_include_folders: tuple[str, ...] = ()
     clip_exclude_folders: tuple[str, ...] = ()
+    last_source_folder: str | None = None
+    last_dest_folder: str | None = None
 
 
 def default_settings_path() -> Path:
@@ -74,6 +77,14 @@ def _folder_list(value: object) -> tuple[str, ...]:
     return tuple(folders)
 
 
+def _optional_folder(value: object) -> str | None:
+    """Return a non-empty path string, or None for anything unusable."""
+
+    if not isinstance(value, str) or not value:
+        return None
+    return value
+
+
 def load_settings(path: Path | None = None) -> Settings:
     """Load settings, returning defaults for anything unusable."""
 
@@ -101,6 +112,10 @@ def load_settings(path: Path | None = None) -> Settings:
         clip_exclude_folders=_folder_list(
             data.get("clip_exclude_folders")
         ),
+        last_source_folder=_optional_folder(
+            data.get("last_source_folder")
+        ),
+        last_dest_folder=_optional_folder(data.get("last_dest_folder")),
     )
 
 
@@ -114,6 +129,8 @@ def save_settings(
     payload: dict[str, object] = {
         "clip_include_folders": list(settings.clip_include_folders),
         "clip_exclude_folders": list(settings.clip_exclude_folders),
+        "last_source_folder": settings.last_source_folder,
+        "last_dest_folder": settings.last_dest_folder,
     }
     temporary = target.with_name(
         f".{target.name}.{os.getpid()}.{threading.get_ident()}.tmp"
