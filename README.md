@@ -52,7 +52,7 @@ To update later: `./scripts/install.sh --update`.
 
 1. Click the gear icon at the bottom-left to open **CLIP settings**.
 2. Click **Download CLIP model** (about 89 MB).
-3. Suggestions appear as your folders are scanned.
+3. Suggestions appear as your folders are scanned. **(NOTE: CLIP is very CPU heavy! Expect high usage during scanning!)**
 
 Want CLIP to ignore some folders? Add them under **Folder filters** in the same
 dialog.
