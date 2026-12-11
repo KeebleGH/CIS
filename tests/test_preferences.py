@@ -113,8 +113,88 @@ class SettingsTests(unittest.TestCase):
             {
                 "clip_exclude_folders": [],
                 "clip_include_folders": [],
+                "last_dest_folder": None,
+                "last_source_folder": None,
             },
         )
+
+    def test_last_folders_round_trip(self):
+        settings = Settings(
+            last_source_folder="/photos/Unsorted",
+            last_dest_folder="/photos/Art",
+        )
+
+        save_settings(settings, self.path)
+
+        self.assertEqual(load_settings(self.path), settings)
+
+    def test_last_folders_with_none_values_round_trip(self):
+        settings = Settings(
+            last_source_folder=None,
+            last_dest_folder=None,
+        )
+
+        save_settings(settings, self.path)
+
+        self.assertEqual(load_settings(self.path), settings)
+        self.assertEqual(
+            json.loads(self.path.read_text(encoding="utf-8")),
+            {
+                "clip_exclude_folders": [],
+                "clip_include_folders": [],
+                "last_dest_folder": None,
+                "last_source_folder": None,
+            },
+        )
+
+    def test_malformed_last_folders_fall_back_to_none(self):
+        self.path.parent.mkdir(parents=True)
+        self.path.write_text(
+            json.dumps(
+                {
+                    "last_source_folder": 42,
+                    "last_dest_folder": "",
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        self.assertEqual(load_settings(self.path), Settings())
+
+    def test_a_bad_last_folder_keeps_the_other_valid_folder(self):
+        self.path.parent.mkdir(parents=True)
+        self.path.write_text(
+            json.dumps(
+                {
+                    "last_source_folder": "/photos/Unsorted",
+                    "last_dest_folder": ["/not", "a", "path"],
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        self.assertEqual(
+            load_settings(self.path),
+            Settings(last_source_folder="/photos/Unsorted"),
+        )
+
+    def test_legacy_file_without_last_folder_keys_loads_none(self):
+        self.path.parent.mkdir(parents=True)
+        self.path.write_text(
+            json.dumps(
+                {
+                    "clip_include_folders": ["/photos/good"],
+                    "clip_exclude_folders": [],
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        settings = load_settings(self.path)
+
+        self.assertIsNone(settings.last_source_folder)
+        self.assertIsNone(settings.last_dest_folder)
+        self.assertEqual(settings.clip_include_folders, ("/photos/good",))
 
     def test_folder_lists_round_trip_and_keep_order(self):
         settings = Settings(

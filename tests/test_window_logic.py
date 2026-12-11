@@ -2482,6 +2482,8 @@ class FolderTreeContractTests(unittest.TestCase):
         window.dest_root = None
         window.folder = self.source
         window._dest_root_auto = True
+        window._settings = Settings()
+        window._save_preferences = lambda: None
         window.folder_search = SimpleNamespace(get_text=lambda: "")
         shown_paths = []
         window.dest_breadcrumb = SimpleNamespace(
@@ -2758,6 +2760,8 @@ class LoadFolderTests(unittest.TestCase):
         window._dest_root_auto = True
         window._dest_error = None
         window._closed = False
+        window._settings = Settings()
+        window._save_preferences = lambda: None
         window._cancel_suggestions = lambda: None
         window._refresh_clip_dialog = lambda: None
         window._show_current = lambda: None
@@ -2875,6 +2879,44 @@ class LoadFolderTests(unittest.TestCase):
             (dest.resolve(), other.resolve()),
         )
 
+    def test_successful_load_persists_the_source_folder(self):
+        window = self.make_window()
+        window._settings = Settings()
+
+        with mock.patch.object(
+            window, "_save_preferences"
+        ) as save:
+            with mock.patch.object(
+                window_module, "find_images", return_value=[self.image]
+            ):
+                MainWindow.load_folder(window, self.source)
+
+        self.assertEqual(
+            window._settings.last_source_folder, str(self.source.resolve())
+        )
+        save.assert_called_once_with()
+
+    def test_failed_load_does_not_overwrite_the_saved_source_folder(self):
+        window = self.make_window()
+        window._settings = Settings(
+            last_source_folder="/previous/source"
+        )
+
+        with mock.patch.object(
+            window, "_save_preferences"
+        ) as save:
+            with mock.patch.object(
+                window_module,
+                "find_images",
+                side_effect=OSError("denied"),
+            ):
+                MainWindow.load_folder(window, self.source)
+
+        self.assertEqual(
+            window._settings.last_source_folder, "/previous/source"
+        )
+        save.assert_not_called()
+
     def test_opening_the_current_folder_keeps_the_position(self):
         window = self.make_window()
         window.folder = self.source
@@ -2902,6 +2944,415 @@ class LoadFolderTests(unittest.TestCase):
         MainWindow._open_source_folder(window, self.source)
 
         self.assertEqual(loads, [self.source])
+
+
+@unittest.skipIf(MainWindow is None, "GTK/libadwaita is not available")
+class LastFolderMemoryTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.source = self.root / "source"
+        self.dest = self.root / "dest"
+        self.source.mkdir()
+        self.dest.mkdir()
+
+    def make_restore_window(self, settings):
+        window = MainWindow.__new__(MainWindow)
+        window.folder = None
+        window._settings = settings
+        self.loads = []
+        self.applied = []
+
+        def load_folder(path):
+            self.loads.append(path)
+            window.folder = path
+
+        window.load_folder = load_folder
+        window._apply_dest_root = (
+            lambda path, from_user: self.applied.append(
+                (path, from_user)
+            )
+            or True
+        )
+        return window
+
+    def make_apply_window(self):
+        window = MainWindow.__new__(MainWindow)
+        window.folder = self.source
+        window.dest_root = None
+        window._dest_root_auto = True
+        window._settings = Settings()
+        window._save_preferences = lambda: None
+        window.folder_search = SimpleNamespace(get_text=lambda: "")
+        window.dest_breadcrumb = SimpleNamespace(
+            set_path=lambda _path: None
+        )
+        window.dest_tree = SimpleNamespace(
+            set_root=lambda _root, excluded: None
+        )
+        window.dest_entry = SimpleNamespace(
+            add_css_class=lambda _name: None
+        )
+        window._toast = lambda _message: None
+        window._cancel_suggestions = lambda: None
+        window._refresh_dest_folders = lambda: None
+        return window
+
+    def make_load_window(self, settings):
+        window = MainWindow.__new__(MainWindow)
+        window.folder = None
+        window.images = []
+        window.index = 0
+        window.sorted_count = 0
+        window.dest_root = None
+        window._dest_root_auto = True
+        window._dest_error = None
+        window._closed = False
+        window._settings = settings
+        window._save_preferences = lambda: None
+        window._cancel_suggestions = lambda: None
+        window._refresh_clip_dialog = lambda: None
+        window._show_current = lambda: None
+        window.set_title = lambda _title: None
+        window.folder_search = SimpleNamespace(get_text=lambda: "")
+        window.dest_breadcrumb = SimpleNamespace(
+            set_path=lambda _path: None
+        )
+        window.folders_count = SimpleNamespace(
+            set_text=lambda _text: None
+        )
+        window.folder_stack = SimpleNamespace(
+            set_visible_child_name=lambda _name: None
+        )
+        window.folder_empty = SimpleNamespace(set_text=lambda _text: None)
+        window._restart_suggestions_if_viewing = lambda: None
+        window.sidebar = SimpleNamespace(
+            set_visible=lambda _value: None
+        )
+        window.stack = SimpleNamespace(
+            set_visible_child_name=lambda _name: None
+        )
+        window.title_widget = SimpleNamespace(
+            set_title=lambda _value: None,
+            set_subtitle=lambda _value: None,
+        )
+        window.empty_page = SimpleNamespace(
+            set_icon_name=lambda _value: None,
+            set_title=lambda _value: None,
+            set_description=lambda _value: None,
+        )
+        window.source_tree = SimpleNamespace(
+            set_current_folder=lambda _folder: None
+        )
+        window.dest_tree = SimpleNamespace(
+            set_root=lambda _root, excluded: None
+        )
+        return window
+
+    def test_startup_restores_the_saved_source_folder(self):
+        window = self.make_restore_window(
+            Settings(last_source_folder=str(self.source))
+        )
+
+        MainWindow._restore_last_folders(window, None)
+
+        self.assertEqual(self.loads, [self.source])
+        self.assertEqual(self.applied, [])
+
+    def test_missing_saved_source_folder_is_silently_skipped(self):
+        window = self.make_restore_window(
+            Settings(last_source_folder=str(self.root / "missing"))
+        )
+
+        MainWindow._restore_last_folders(window, None)
+
+        self.assertEqual(self.loads, [])
+        self.assertEqual(self.applied, [])
+
+    def test_expanduser_failure_in_saved_source_is_silently_skipped(self):
+        window = self.make_restore_window(
+            Settings(last_source_folder="~nosuchuser/photos")
+        )
+
+        MainWindow._restore_last_folders(window, None)
+
+        self.assertEqual(self.loads, [])
+        self.assertEqual(self.applied, [])
+
+    def test_saved_source_that_is_a_file_is_silently_skipped(self):
+        source_file = self.root / "not-a-folder"
+        source_file.write_text("not a folder", encoding="utf-8")
+        window = self.make_restore_window(
+            Settings(last_source_folder=str(source_file))
+        )
+
+        MainWindow._restore_last_folders(window, None)
+
+        self.assertEqual(self.loads, [])
+        self.assertEqual(self.applied, [])
+
+    def test_saved_destination_is_applied_as_user_chosen(self):
+        window = self.make_restore_window(
+            Settings(
+                last_source_folder=str(self.source),
+                last_dest_folder=str(self.dest),
+            )
+        )
+
+        MainWindow._restore_last_folders(window, None)
+
+        self.assertEqual(self.loads, [self.source])
+        self.assertEqual(self.applied, [(self.dest, True)])
+
+    def test_missing_saved_destination_is_silently_ignored(self):
+        window = self.make_restore_window(
+            Settings(
+                last_source_folder=str(self.source),
+                last_dest_folder=str(self.root / "missing"),
+            )
+        )
+
+        MainWindow._restore_last_folders(window, None)
+
+        self.assertEqual(self.loads, [self.source])
+        self.assertEqual(self.applied, [])
+
+    def test_expanduser_failure_in_saved_destination_is_silently_ignored(
+        self,
+    ):
+        window = self.make_restore_window(
+            Settings(
+                last_source_folder=str(self.source),
+                last_dest_folder="~nosuchuser/photos",
+            )
+        )
+
+        MainWindow._restore_last_folders(window, None)
+
+        self.assertEqual(self.loads, [self.source])
+        self.assertEqual(self.applied, [])
+
+    def test_saved_destination_that_is_a_file_is_silently_ignored(self):
+        dest_file = self.root / "not-a-folder"
+        dest_file.write_text("not a folder", encoding="utf-8")
+        window = self.make_restore_window(
+            Settings(
+                last_source_folder=str(self.source),
+                last_dest_folder=str(dest_file),
+            )
+        )
+
+        MainWindow._restore_last_folders(window, None)
+
+        self.assertEqual(self.loads, [self.source])
+        self.assertEqual(self.applied, [])
+
+    def test_failed_restored_source_skips_the_destination_and_keeps_settings(
+        self,
+    ):
+        window = self.make_load_window(
+            Settings(
+                last_source_folder=str(self.source),
+                last_dest_folder=str(self.dest),
+            )
+        )
+
+        with mock.patch.object(
+            window, "_save_preferences"
+        ) as save:
+            with mock.patch.object(
+                window_module,
+                "find_images",
+                side_effect=OSError("denied"),
+            ):
+                MainWindow._restore_last_folders(window, None)
+
+        self.assertIsNone(window.folder)
+        self.assertIsNone(window.dest_root)
+        self.assertEqual(
+            window._settings,
+            Settings(
+                last_source_folder=str(self.source),
+                last_dest_folder=str(self.dest),
+            ),
+        )
+        save.assert_not_called()
+
+    def test_cli_source_still_applies_the_saved_destination(self):
+        other = self.root / "other"
+        other.mkdir()
+        window = self.make_load_window(
+            Settings(
+                last_source_folder=str(other),
+                last_dest_folder=str(self.dest),
+            )
+        )
+
+        MainWindow._restore_last_folders(window, self.source)
+
+        self.assertEqual(window.folder, self.source.resolve())
+        self.assertEqual(window.dest_root, self.dest.resolve())
+        self.assertFalse(window._dest_root_auto)
+        self.assertEqual(
+            window._settings.last_source_folder, str(self.source.resolve())
+        )
+        self.assertEqual(
+            window._settings.last_dest_folder, str(self.dest.resolve())
+        )
+
+    def test_restored_source_keeps_the_saved_destination(self):
+        window = self.make_load_window(
+            Settings(
+                last_source_folder=str(self.source),
+                last_dest_folder=str(self.dest),
+            )
+        )
+
+        MainWindow._restore_last_folders(window, None)
+
+        self.assertEqual(window.folder, self.source.resolve())
+        self.assertEqual(window.dest_root, self.dest.resolve())
+        self.assertFalse(window._dest_root_auto)
+        self.assertEqual(
+            window._settings.last_source_folder, str(self.source.resolve())
+        )
+        self.assertEqual(
+            window._settings.last_dest_folder, str(self.dest.resolve())
+        )
+
+    def test_restored_source_without_a_saved_destination_uses_its_parent(
+        self,
+    ):
+        window = self.make_load_window(
+            Settings(last_source_folder=str(self.source))
+        )
+
+        with mock.patch.object(
+            window, "_save_preferences"
+        ) as save:
+            MainWindow._restore_last_folders(window, None)
+
+        self.assertEqual(window.folder, self.source.resolve())
+        self.assertEqual(window.dest_root, self.source.parent.resolve())
+        self.assertTrue(window._dest_root_auto)
+        self.assertEqual(
+            window._settings.last_source_folder, str(self.source.resolve())
+        )
+        self.assertIsNone(window._settings.last_dest_folder)
+        save.assert_called_once_with()
+
+    def test_cli_initial_folder_wins_over_the_saved_source(self):
+        other = self.root / "other"
+        other.mkdir()
+        window = self.make_restore_window(
+            Settings(last_source_folder=str(other))
+        )
+
+        MainWindow._restore_last_folders(window, self.source)
+
+        self.assertEqual(self.loads, [self.source])
+        self.assertEqual(self.applied, [])
+
+    def test_user_destination_is_persisted(self):
+        window = self.make_apply_window()
+
+        with mock.patch.object(
+            window, "_save_preferences"
+        ) as save:
+            self.assertTrue(
+                MainWindow._apply_dest_root(
+                    window, self.dest, from_user=True
+                )
+            )
+
+        self.assertFalse(window._dest_root_auto)
+        self.assertEqual(
+            window._settings.last_dest_folder, str(self.dest.resolve())
+        )
+        save.assert_called_once_with()
+
+    def test_automatic_destination_is_not_persisted(self):
+        window = self.make_apply_window()
+
+        with mock.patch.object(
+            window, "_save_preferences"
+        ) as save:
+            self.assertTrue(
+                MainWindow._apply_dest_root(
+                    window, self.dest, from_user=False
+                )
+            )
+
+        self.assertIsNone(window._settings.last_dest_folder)
+        save.assert_not_called()
+
+    def test_automatic_destination_clears_the_saved_destination(self):
+        window = self.make_load_window(
+            Settings(
+                last_source_folder="/previous/source",
+                last_dest_folder=str(self.dest),
+            )
+        )
+
+        with mock.patch.object(window, "_save_preferences") as save:
+            MainWindow.load_folder(window, self.source)
+
+        self.assertEqual(window.dest_root, self.source.parent.resolve())
+        self.assertTrue(window._dest_root_auto)
+        self.assertIsNone(window._settings.last_dest_folder)
+        self.assertEqual(
+            window._settings.last_source_folder, str(self.source.resolve())
+        )
+        save.assert_called_once_with()
+
+    def test_explicit_destination_keeps_the_saved_destination(self):
+        window = self.make_load_window(
+            Settings(
+                last_source_folder="/previous/source",
+                last_dest_folder=str(self.dest.resolve()),
+            )
+        )
+        window.dest_root = self.dest.resolve()
+        window._dest_root_auto = False
+
+        with mock.patch.object(window, "_save_preferences") as save:
+            MainWindow.load_folder(window, self.source)
+
+        self.assertEqual(window.dest_root, self.dest.resolve())
+        self.assertFalse(window._dest_root_auto)
+        self.assertEqual(
+            window._settings.last_dest_folder, str(self.dest.resolve())
+        )
+        self.assertEqual(
+            window._settings.last_source_folder, str(self.source.resolve())
+        )
+        save.assert_called_once_with()
+
+    def test_rejected_user_destination_leaves_settings_untouched(self):
+        window = self.make_apply_window()
+        window._settings = Settings(
+            last_source_folder=str(self.source),
+            last_dest_folder=str(self.dest),
+        )
+
+        with mock.patch.object(
+            window, "_save_preferences"
+        ) as save:
+            self.assertFalse(
+                MainWindow._apply_dest_root(
+                    window, self.root / "not-a-folder", from_user=True
+                )
+            )
+
+        self.assertEqual(
+            window._settings,
+            Settings(
+                last_source_folder=str(self.source),
+                last_dest_folder=str(self.dest),
+            ),
+        )
+        save.assert_not_called()
 
 
 @unittest.skipIf(MainWindow is None, "GTK/libadwaita is not available")
