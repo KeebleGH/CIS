@@ -38,7 +38,7 @@ image there and advance to the next one, or double click it to sort inside it.
   apply it or `Escape` to cancel. The folder button beside each bar opens the
   file chooser.
 - **Suggested folders:** with CLIP enabled, the five closest folders inside your destination folder appear at the top, including nested subfolders.
-- **Search or create:** type to filter destination folders; press `Enter` to move to a unique match or create the typed folder.
+- **Search or create:** type to filter destination folders, including nested subfolders; press `Enter` to move to a unique match or create the typed folder.
 - **Skip:** leave an image for later.
 - **Remove Photo:** send it to the system trash.
 - **Undo:** take back the last move from the right sidebar.
@@ -118,7 +118,7 @@ an incoming file would overwrite an untracked one. (`git pull &&
 | `1`–`5` | Move to suggested folder 1–5 |
 | `Ctrl+Z` | Undo the last move |
 | `Ctrl+R` | Rescan files and suggestions |
-| `Enter` | Apply destination path, or move/create from folder search |
+| `Enter` | Apply destination path, or move/create from folder search (nested subfolders included) |
 
 ## What CLIP does
 
