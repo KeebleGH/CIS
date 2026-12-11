@@ -11,8 +11,8 @@ try:
 except ImportError:  # pragma: no cover - optional dependency
     np = None  # type: ignore[assignment]
 
-from fanartsort.embedding_cache import EmbeddingCache
-from fanartsort.scanning import (
+from cis.embedding_cache import EmbeddingCache
+from cis.scanning import (
     ScanEngine,
     _ScanJob,
     collect_folder_images,

@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from fanartsort.preferences import (
+from cis.preferences import (
     Settings,
     default_settings_path,
     load_settings,
@@ -22,7 +22,7 @@ class SettingsPathTests(unittest.TestCase):
         ):
             self.assertEqual(
                 default_settings_path(),
-                Path("/tmp/xdg-config/fanart-sort/settings.json"),
+                Path("/tmp/xdg-config/cis/settings.json"),
             )
 
     def test_home_fallback_is_used_without_xdg(self):
@@ -33,7 +33,7 @@ class SettingsPathTests(unittest.TestCase):
             ):
                 self.assertEqual(
                     default_settings_path(),
-                    Path("/tmp/test-home/.config/fanart-sort/settings.json"),
+                    Path("/tmp/test-home/.config/cis/settings.json"),
                 )
 
     def test_relative_xdg_config_home_is_ignored(self):
@@ -44,7 +44,7 @@ class SettingsPathTests(unittest.TestCase):
         ):
             self.assertEqual(
                 default_settings_path(),
-                Path("/tmp/test-home/.config/fanart-sort/settings.json"),
+                Path("/tmp/test-home/.config/cis/settings.json"),
             )
 
 
@@ -279,7 +279,7 @@ class SettingsTests(unittest.TestCase):
         save_settings(Settings(), self.path)
 
         with mock.patch(
-            "fanartsort.preferences.os.replace",
+            "cis.preferences.os.replace",
             side_effect=OSError("read-only file system"),
         ):
             with self.assertRaises(OSError):
@@ -310,7 +310,7 @@ class SettingsTests(unittest.TestCase):
             save_settings(Settings())
             self.assertEqual(load_settings(), Settings())
             self.assertTrue(
-                (self.root / "fanart-sort" / "settings.json").is_file()
+                (self.root / "cis" / "settings.json").is_file()
             )
 
 

@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from fanartsort.core import (
+from cis.core import (
     MoveRecord,
     create_folder,
     find_folders,
@@ -152,7 +152,7 @@ class FindImagesRecursiveTests(unittest.TestCase):
 
             errors: list[str] = []
             with mock.patch(
-                "fanartsort.core.os.walk", side_effect=fake_walk
+                "cis.core.os.walk", side_effect=fake_walk
             ):
                 found = find_images_recursive(root, errors=errors)
             self.assertEqual(found, [good])
@@ -592,7 +592,7 @@ class ResolvePathInputTests(unittest.TestCase):
     def test_unknown_user_is_reported_as_a_value_error(self):
         with self.assertRaises(ValueError):
             resolve_path_input(
-                "~fanart-sort-no-such-user/file", Path("/tmp")
+                "~cis-no-such-user/file", Path("/tmp")
             )
 
 
@@ -634,7 +634,7 @@ class HasVisibleSubfolderTests(unittest.TestCase):
 
     def test_scan_errors_are_reported_as_false(self):
         with mock.patch(
-            "fanartsort.core.os.scandir", side_effect=OSError("denied")
+            "cis.core.os.scandir", side_effect=OSError("denied")
         ):
             self.assertFalse(has_visible_subfolder(Path("/unreadable")))
 
@@ -667,7 +667,7 @@ class HasVisibleSubfolderTests(unittest.TestCase):
                     yield entry
 
         with mock.patch(
-            "fanartsort.core.os.scandir", return_value=Scan()
+            "cis.core.os.scandir", return_value=Scan()
         ):
             self.assertTrue(has_visible_subfolder(Path("/any")))
 

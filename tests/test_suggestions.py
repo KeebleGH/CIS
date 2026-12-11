@@ -8,9 +8,9 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-import fanartsort.suggestions as suggestions_module
-from fanartsort.model_store import DownloadCancelled
-from fanartsort.suggestions import (
+import cis.suggestions as suggestions_module
+from cis.model_store import DownloadCancelled
+from cis.suggestions import (
     PHASE_ERROR,
     PHASE_LOADING_MODEL,
     PHASE_MODEL_MISSING,
@@ -77,7 +77,7 @@ class FakeStore:
         self.removed = 0
         self.verify_problems = []
         self.root = (
-            Path(tempfile.gettempdir()) / "fanart-sort-test-models"
+            Path(tempfile.gettempdir()) / "cis-test-models"
         )
 
     def is_installed(self, _spec):
@@ -208,7 +208,7 @@ class FakeEmbedder:
 class FakeCache:
     def __init__(self, root=None):
         self.root = root or (
-            Path(tempfile.gettempdir()) / "fanart-sort-test-embeddings"
+            Path(tempfile.gettempdir()) / "cis-test-embeddings"
         )
         self.stats_result = SimpleNamespace(entries=2, bytes=512)
         self.stats_calls = []
@@ -1084,7 +1084,7 @@ class SuggestionControllerTests(unittest.TestCase):
 
         class GatedThread(real_thread):
             def start(self):
-                if self.name == "fanart-sort-clip-download":
+                if self.name == "cis-clip-download":
                     reached.set()
                     if not gate.wait(5):
                         raise RuntimeError("test gate timed out")
@@ -1132,7 +1132,7 @@ class SuggestionControllerTests(unittest.TestCase):
 
         class GatedThread(real_thread):
             def start(self):
-                if self.name == "fanart-sort-clip-load":
+                if self.name == "cis-clip-load":
                     reached.set()
                     if not gate.wait(5):
                         raise RuntimeError("test gate timed out")
@@ -1691,7 +1691,7 @@ class SuggestionControllerTests(unittest.TestCase):
 
         class FailingThread(real_thread):
             def start(self):
-                if self.name == "fanart-sort-clip-download":
+                if self.name == "cis-clip-download":
                     raise RuntimeError("cannot start thread")
                 super().start()
 
@@ -1711,7 +1711,7 @@ class SuggestionControllerTests(unittest.TestCase):
 
         class FailingOnceThread(real_thread):
             def start(self):
-                if self.name == "fanart-sort-clip-load":
+                if self.name == "cis-clip-load":
                     attempts["count"] += 1
                     if attempts["count"] == 1:
                         raise RuntimeError("cannot start thread")
@@ -1790,7 +1790,7 @@ class Blocker(importlib.abc.MetaPathFinder):
         return None
 
 sys.meta_path.insert(0, Blocker())
-import fanartsort.suggestions as suggestions
+import cis.suggestions as suggestions
 assert suggestions.PHASE_READY == "ready"
 print("ok")
 """
@@ -1819,10 +1819,10 @@ class Blocker(importlib.abc.MetaPathFinder):
         return None
 
 sys.meta_path.insert(0, Blocker())
-from fanartsort.embedding_cache import EmbeddingCache
-from fanartsort.suggestions import SuggestionController
+from cis.embedding_cache import EmbeddingCache
+from cis.suggestions import SuggestionController
 
-cache = EmbeddingCache(Path("/tmp/fanart-sort-no-numpy"))
+cache = EmbeddingCache(Path("/tmp/cis-no-numpy"))
 assert cache.stats().entries == 0
 controller = SuggestionController(ready_check=lambda: False)
 assert controller.cache_root.name == "embeddings"

@@ -1,5 +1,5 @@
 #!/bin/sh
-# fanart-sort installer
+# cis installer
 # Install the launcher, desktop entry and icons for the current user.
 set -eu
 
@@ -28,19 +28,19 @@ bin_dir=$(normalize_path "${XDG_BIN_HOME:-$HOME/.local/bin}")
 data_home=$(normalize_path "${XDG_DATA_HOME:-$HOME/.local/share}")
 apps_dir=$data_home/applications
 icons_root=$data_home/icons/hicolor
-icon_id=io.github.fanartsort.FanartSorter
-launcher=$repo/bin/fanart-sort
-launcher_link=$bin_dir/fanart-sort
-template=$repo/packaging/fanart-sort.desktop.in
+icon_id=io.github.KeebleGH.CIS
+launcher=$repo/bin/cis
+launcher_link=$bin_dir/cis
+template=$repo/packaging/cis.desktop.in
 desktop_file=$apps_dir/$icon_id.desktop
 
 say() { printf '%s\n' "$*"; }
-warn() { printf 'fanart-sort: %s\n' "$*" >&2; }
+warn() { printf 'cis: %s\n' "$*" >&2; }
 die() { warn "$*"; exit 1; }
 
 read_version() {
     _version=$(sed -n 's/^VERSION = "\([^"]*\)".*/\1/p' \
-        "$repo/fanartsort/core.py" 2>/dev/null || true)
+        "$repo/cis/core.py" 2>/dev/null || true)
     [ -n "$_version" ] || _version=unknown
     printf '%s\n' "$_version"
 }
@@ -67,7 +67,7 @@ usage() {
     cat <<'EOF'
 Usage: scripts/install.sh [options]
 
-Install the Fanart Sorter launcher, desktop entry and icons for the current user.
+Install the CIS launcher, desktop entry and icons for the current user.
 
 Options:
   --update         pull the latest changes, then reinstall
@@ -117,7 +117,7 @@ if [ "$update" = 1 ]; then
 
     old_version=$(read_version)
     old_commit=$(git -C "$repo" rev-parse --short HEAD)
-    say "Updating Fanart Sorter $old_version ($old_commit)…"
+    say "Updating CIS $old_version ($old_commit)…"
 
     diff_status=0
     git -C "$repo" diff-index --quiet HEAD -- || diff_status=$?
@@ -143,22 +143,82 @@ if [ "$update" = 1 ]; then
     say "$old_version ($old_commit) → $new_version ($new_commit)"
 fi
 
-say "Installing Fanart Sorter to $data_home"
+say "Installing CIS to $data_home"
 
 mkdir -p -- "$bin_dir" "$apps_dir" \
     "$icons_root/scalable/apps" "$icons_root/symbolic/apps"
+
+# Remove leftovers from Fanart Sorter so only one launcher and menu entry remain.
+legacy_launcher=$bin_dir/fanart-sort
+if [ -e "$legacy_launcher" ] || [ -L "$legacy_launcher" ]; then
+    legacy_ours=0
+    if [ -L "$legacy_launcher" ]; then
+        legacy_target=$(readlink -- "$legacy_launcher" 2>/dev/null || true)
+        # The common leftover points straight at the old checkout's launcher.
+        if [ "$legacy_target" = "$repo/bin/fanart-sort" ]; then
+            legacy_ours=1
+        else
+            # A relative target is resolved against the link's directory.
+            case $legacy_target in
+                /*) ;;
+                *) legacy_target=$(dirname -- "$legacy_launcher")/$legacy_target ;;
+            esac
+            # Accept the target only when [ -f ] finds an existing regular
+            # file there (which may follow further symlink hops) carrying
+            # both legacy launcher markers.
+            if [ -f "$legacy_target" ] && \
+                    grep -q 'fanart-sort launcher' "$legacy_target" 2>/dev/null && \
+                    grep -q 'python3 -m fanartsort' "$legacy_target" 2>/dev/null; then
+                legacy_ours=1
+            fi
+        fi
+    elif [ -f "$legacy_launcher" ] && \
+            grep -q 'fanart-sort launcher' "$legacy_launcher" 2>/dev/null && \
+            grep -q 'python3 -m fanartsort' "$legacy_launcher" 2>/dev/null; then
+        legacy_ours=1
+    fi
+    if [ "$legacy_ours" = 1 ]; then
+        rm -f -- "$legacy_launcher"
+    else
+        warn "leaving $legacy_launcher in place; it was not installed by this app"
+    fi
+fi
+
+legacy_icon_id=io.github.fanartsort.FanartSorter
+if [ -e "$apps_dir/$legacy_icon_id.desktop" ]; then
+    rm -f -- "$apps_dir/$legacy_icon_id.desktop"
+fi
+if [ -e "$icons_root/scalable/apps/$legacy_icon_id.svg" ]; then
+    rm -f -- "$icons_root/scalable/apps/$legacy_icon_id.svg"
+fi
+if [ -e "$icons_root/symbolic/apps/$legacy_icon_id-symbolic.svg" ]; then
+    rm -f -- "$icons_root/symbolic/apps/$legacy_icon_id-symbolic.svg"
+fi
+
+# Carry the install metadata over before writing the new file.
+legacy_metadata_dir=$data_home/fanart-sort
+if [ ! -e "$data_home/cis/installed.json" ] && \
+        [ -f "$legacy_metadata_dir/installed.json" ]; then
+    if mkdir -p -- "$data_home/cis" && \
+            mv -- "$legacy_metadata_dir/installed.json" \
+                "$data_home/cis/installed.json"; then
+        rmdir -- "$legacy_metadata_dir" 2>/dev/null || true
+    else
+        warn "could not migrate $legacy_metadata_dir/installed.json"
+    fi
+fi
 
 # Never silently replace an unrelated command that happens to have our name.
 if [ -e "$launcher_link" ] || [ -L "$launcher_link" ]; then
     if [ -L "$launcher_link" ]; then
         current=$(readlink -- "$launcher_link" 2>/dev/null || true)
         case $current in
-            "$launcher"|*/bin/fanart-sort|bin/fanart-sort) : ;;
+            "$launcher"|*/bin/cis|bin/cis) : ;;
             *) die "$launcher_link already exists; move it away before installing" ;;
         esac
     elif [ -f "$launcher_link" ] && \
-            grep -q 'fanart-sort launcher' "$launcher_link" 2>/dev/null && \
-            grep -q 'python3 -m fanartsort' "$launcher_link" 2>/dev/null; then
+            grep -q 'cis launcher' "$launcher_link" 2>/dev/null && \
+            grep -q 'python3 -m cis' "$launcher_link" 2>/dev/null; then
         :
     else
         die "$launcher_link already exists; move it away before installing"
@@ -210,7 +270,7 @@ fi
 # Remember what is installed so future tooling can tell when it is stale.
 version=$(read_version)
 commit=$(read_commit)
-metadata_dir=$data_home/fanart-sort
+metadata_dir=$data_home/cis
 metadata_file=$metadata_dir/installed.json
 if ! mkdir -p -- "$metadata_dir"; then
     warn "could not create $metadata_dir; skipping install metadata"
@@ -243,8 +303,8 @@ say "  icons:   $icons_root/{scalable,symbolic}/apps/$icon_id*.svg"
 case :${PATH:-}: in
     *:"$bin_dir":*) ;;
     *)
-        warn "$bin_dir is not on PATH; add it to run 'fanart-sort' from a terminal"
+        warn "$bin_dir is not on PATH; add it to run 'cis' from a terminal"
         ;;
 esac
 
-say "Launch Fanart Sorter from the application menu, or run: fanart-sort [folder]"
+say "Launch CIS from the application menu, or run: cis [folder]"

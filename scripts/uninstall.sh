@@ -1,5 +1,5 @@
 #!/bin/sh
-# fanart-sort uninstaller
+# cis uninstaller
 # Remove the launcher and, by default, everything the app created.
 set -eu
 
@@ -29,14 +29,18 @@ data_home=$(normalize_path "${XDG_DATA_HOME:-$HOME/.local/share}")
 cache_home=$(normalize_path "${XDG_CACHE_HOME:-$HOME/.cache}")
 apps_dir=$data_home/applications
 icons_root=$data_home/icons/hicolor
-icon_id=io.github.fanartsort.FanartSorter
-launcher=$bin_dir/fanart-sort
+icon_id=io.github.KeebleGH.CIS
+launcher=$bin_dir/cis
 desktop_file=$apps_dir/$icon_id.desktop
 
-venv=$(normalize_path "${FANART_SORT_ML_ENV:-$data_home/fanart-sort/ml-venv}")
-cache=$(normalize_path "$cache_home/fanart-sort")
-models=$(normalize_path "${FANART_SORT_MODEL_DIR:-$cache/models}")
-embeddings=$(normalize_path "${FANART_SORT_EMBEDDING_DIR:-$cache/embeddings}")
+venv=$(normalize_path "${CIS_ML_ENV:-${FANART_SORT_ML_ENV:-$data_home/cis/ml-venv}}")
+cache=$(normalize_path "$cache_home/cis")
+models=$(normalize_path "${CIS_MODEL_DIR:-${FANART_SORT_MODEL_DIR:-$cache/models}}")
+embeddings=$(normalize_path \
+    "${CIS_EMBEDDING_DIR:-${FANART_SORT_EMBEDDING_DIR:-$cache/embeddings}}")
+legacy_venv=$(normalize_path "$data_home/fanart-sort/ml-venv")
+legacy_cache=$(normalize_path "$cache_home/fanart-sort")
+legacy_models=$(normalize_path "$legacy_cache/models")
 
 yes=0
 dry_run=0
@@ -50,7 +54,7 @@ usage() {
     cat <<'EOF'
 Usage: scripts/uninstall.sh [options]
 
-Remove the Fanart Sorter launcher and, by default, everything the app created:
+Remove the CIS launcher and, by default, everything the app created:
 the private ML venv, CLIP model weights, embedding cache and bootstrap cache.
 
 Options:
@@ -59,7 +63,7 @@ Options:
   --keep-models    keep downloaded CLIP model weights
   --keep-cache     keep the model, embedding and bootstrap caches
   --keep-venv      keep the private ML virtual environment
-  --force          run even if Fanart Sorter appears to be running
+  --force          run even if CIS appears to be running
   -h, --help       show this help
 EOF
 }
@@ -74,7 +78,7 @@ for arg in "$@"; do
         --force) force=1 ;;
         -h|--help) usage; exit 0 ;;
         *)
-            printf 'fanart-sort: unknown option: %s\n' "$arg" >&2
+            printf 'cis: unknown option: %s\n' "$arg" >&2
             usage >&2
             exit 2
             ;;
@@ -82,7 +86,7 @@ for arg in "$@"; do
 done
 
 say() { printf '%s\n' "$*"; }
-warn() { printf 'fanart-sort: %s\n' "$*" >&2; }
+warn() { printf 'cis: %s\n' "$*" >&2; }
 
 case $HOME in
     '') warn "HOME is not set"; exit 1 ;;
@@ -91,14 +95,14 @@ case $HOME in
 esac
 
 if [ "$force" = 0 ] && command -v pgrep >/dev/null 2>&1; then
-    if pgrep -u "$(id -u)" -f 'python[0-9.]* -m fanartsort' \
+    if pgrep -u "$(id -u)" -f 'python[0-9.]* -m cis' \
             >/dev/null 2>&1; then
-        warn "Fanart Sorter appears to be running; close it first (or use --force)."
+        warn "CIS appears to be running; close it first (or use --force)."
         exit 1
     fi
 fi
 
-plan=$(mktemp "${TMPDIR:-/tmp}/fanart-sort-uninstall.XXXXXX")
+plan=$(mktemp "${TMPDIR:-/tmp}/cis-uninstall.XXXXXX")
 trap 'rm -f -- "$plan" "$plan.sorted"' EXIT
 
 size_of() {
@@ -151,14 +155,27 @@ target_is_kept() {
         if path_within "$_target" "$cache" || path_within "$cache" "$_target"; then
             return 0
         fi
+        if path_within "$_target" "$legacy_cache" || \
+                path_within "$legacy_cache" "$_target"; then
+            return 0
+        fi
     fi
     if [ "$keep_models" = 1 ]; then
-        if path_within "$_target" "$models" || path_within "$models" "$_target"; then
+        if path_within "$_target" "$models" || \
+                path_within "$models" "$_target"; then
+            return 0
+        fi
+        if path_within "$_target" "$legacy_models" || \
+                path_within "$legacy_models" "$_target"; then
             return 0
         fi
     fi
     if [ "$keep_venv" = 1 ]; then
         if path_within "$_target" "$venv" || path_within "$venv" "$_target"; then
+            return 0
+        fi
+        if path_within "$_target" "$legacy_venv" || \
+                path_within "$legacy_venv" "$_target"; then
             return 0
         fi
     fi
@@ -192,18 +209,19 @@ add_target() {
 }
 
 add_cache_targets() {
-    if [ ! -d "$cache" ] || [ -L "$cache" ]; then
-        add_target "cache" "$cache"
+    _cache_dir=$1
+    if [ ! -d "$_cache_dir" ] || [ -L "$_cache_dir" ]; then
+        add_target "cache" "$_cache_dir"
         return 0
     fi
     _found=0
-    for entry in "$cache"/* "$cache"/.[!.]* "$cache"/..?*; do
+    for entry in "$_cache_dir"/* "$_cache_dir"/.[!.]* "$_cache_dir"/..?*; do
         [ -e "$entry" ] || [ -L "$entry" ] || continue
         _found=1
         add_target "cache" "$entry"
     done
     if [ "$_found" = 0 ]; then
-        add_target "cache" "$cache"
+        add_target "cache" "$_cache_dir"
     fi
 }
 
@@ -262,32 +280,62 @@ launcher_is_ours() {
     if [ -L "$launcher" ]; then
         raw=$(readlink -- "$launcher" 2>/dev/null || true)
         case $raw in
-            */bin/fanart-sort|bin/fanart-sort) return 0 ;;
+            */bin/cis|bin/cis) return 0 ;;
         esac
         target=$(resolve_link "$launcher") || return 1
     else
         target=$launcher
     fi
     [ -f "$target" ] || return 1
+    grep -q 'cis launcher' "$target" 2>/dev/null || return 1
+    grep -q 'python3 -m cis' "$target" 2>/dev/null
+}
+
+legacy_launcher_is_ours() {
+    [ -e "$legacy_launcher" ] || [ -L "$legacy_launcher" ] || return 1
+    if [ -L "$legacy_launcher" ]; then
+        raw=$(readlink -- "$legacy_launcher" 2>/dev/null || true)
+        case $raw in
+            */bin/fanart-sort|bin/fanart-sort) return 0 ;;
+        esac
+        target=$(resolve_link "$legacy_launcher") || return 1
+    else
+        target=$legacy_launcher
+    fi
+    [ -f "$target" ] || return 1
     grep -q 'fanart-sort launcher' "$target" 2>/dev/null || return 1
     grep -q 'python3 -m fanartsort' "$target" 2>/dev/null
 }
+
+legacy_launcher=$bin_dir/fanart-sort
 
 if launcher_is_ours; then
     add_target "launcher" "$launcher"
 fi
 
+legacy_icon_id=io.github.fanartsort.FanartSorter
+legacy_desktop_file=$apps_dir/$legacy_icon_id.desktop
+if legacy_launcher_is_ours; then
+    add_target "launcher" "$legacy_launcher"
+fi
+add_target "desktop" "$legacy_desktop_file"
+add_target "icon" "$icons_root/scalable/apps/$legacy_icon_id.svg"
+add_target "icon" "$icons_root/symbolic/apps/$legacy_icon_id-symbolic.svg"
+add_target "metadata" "$data_home/fanart-sort/installed.json"
+
 add_target "desktop" "$desktop_file"
 add_target "icon" "$icons_root/scalable/apps/$icon_id.svg"
 add_target "icon" "$icons_root/symbolic/apps/$icon_id-symbolic.svg"
-add_target "metadata" "$data_home/fanart-sort/installed.json"
+add_target "metadata" "$data_home/cis/installed.json"
 
 if [ "$keep_venv" = 0 ]; then
     add_target "ml-venv" "$venv"
+    add_target "ml-venv" "$legacy_venv"
 fi
 
 if [ "$keep_cache" = 0 ]; then
-    add_cache_targets
+    add_cache_targets "$cache"
+    add_cache_targets "$legacy_cache"
     # Catch model and embedding stores that live outside the cache; targets
     # inside the cache are already covered above.
     case $models in
@@ -357,6 +405,15 @@ fi
 if safe_remove_target "$data_home/fanart-sort"; then
     rmdir -- "$data_home/fanart-sort" 2>/dev/null || true
 fi
+if safe_remove_target "$data_home/cis"; then
+    rmdir -- "$data_home/cis" 2>/dev/null || true
+fi
+if safe_remove_target "$cache_home/cis"; then
+    rmdir -- "$cache_home/cis" 2>/dev/null || true
+fi
+if [ "$keep_cache" = 0 ] && safe_remove_target "$legacy_cache"; then
+    rmdir -- "$legacy_cache" 2>/dev/null || true
+fi
 
 case $apps_dir in
     /*)
@@ -379,4 +436,4 @@ if [ "$failed" = 1 ] || [ "$unsafe" = 1 ]; then
     exit 1
 fi
 
-say "Fanart Sorter removed."
+say "CIS removed."

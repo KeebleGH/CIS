@@ -1,16 +1,19 @@
 import hashlib
 import io
+import os
 import tempfile
 import threading
 import unittest
 from dataclasses import replace
 from pathlib import Path
+from unittest import mock
 
-from fanartsort.model_catalog import CLIP_VIT_B32, ModelFile
-from fanartsort.model_store import (
+from cis.model_catalog import CLIP_VIT_B32, ModelFile
+from cis.model_store import (
     DownloadCancelled,
     ModelIntegrityError,
     ModelStore,
+    default_model_root,
 )
 
 
@@ -205,6 +208,59 @@ class ModelStoreTests(unittest.TestCase):
         part.write_bytes(b"x" * (first.size + 10))
         store.download(spec)
         self.assertTrue(store.is_installed(spec))
+
+
+class DefaultModelRootTests(unittest.TestCase):
+    def test_env_override(self):
+        with mock.patch.dict(
+            os.environ,
+            {"CIS_MODEL_DIR": "/tmp/custom-models"},
+            clear=False,
+        ):
+            os.environ.pop("FANART_SORT_MODEL_DIR", None)
+            self.assertEqual(
+                default_model_root(), Path("/tmp/custom-models")
+            )
+
+    def test_legacy_env_override_is_honoured(self):
+        with mock.patch.dict(
+            os.environ,
+            {"FANART_SORT_MODEL_DIR": "/tmp/legacy-models"},
+            clear=False,
+        ):
+            os.environ.pop("CIS_MODEL_DIR", None)
+            self.assertEqual(
+                default_model_root(), Path("/tmp/legacy-models")
+            )
+
+    def test_current_override_wins_over_legacy(self):
+        with mock.patch.dict(
+            os.environ,
+            {
+                "CIS_MODEL_DIR": "/tmp/current-models",
+                "FANART_SORT_MODEL_DIR": "/tmp/legacy-models",
+            },
+            clear=False,
+        ):
+            self.assertEqual(
+                default_model_root(), Path("/tmp/current-models")
+            )
+
+    def test_relative_xdg_cache_home_is_ignored(self):
+        with mock.patch.dict(
+            os.environ,
+            {
+                "XDG_CACHE_HOME": "relative-cache",
+                "HOME": "/tmp/test-home",
+            },
+            clear=False,
+        ):
+            os.environ.pop("CIS_MODEL_DIR", None)
+            os.environ.pop("FANART_SORT_MODEL_DIR", None)
+            self.assertEqual(
+                default_model_root(),
+                Path("/tmp/test-home/.cache/cis/models"),
+            )
 
 
 if __name__ == "__main__":

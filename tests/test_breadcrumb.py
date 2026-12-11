@@ -13,7 +13,7 @@ try:
 
     gi.require_version("Gtk", "4.0")
 
-    from fanartsort.breadcrumb import (
+    from cis.breadcrumb import (
         BreadcrumbBar,
         collapsed_leading_count,
         split_path,

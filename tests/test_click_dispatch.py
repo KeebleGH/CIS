@@ -4,6 +4,7 @@ Widgets are replaced with small fakes so the click policy can be exercised
 without a display, following the direct-handler style of test_dest_tree.py.
 """
 
+import contextlib
 import inspect
 import unittest
 from pathlib import Path
@@ -17,8 +18,8 @@ try:
     gi.require_version("Gdk", "4.0")
     from gi.repository import Gdk, Gtk
 
-    from fanartsort.click_dispatch import HeldClickDispatcher
-    from fanartsort.window import MainWindow
+    from cis.click_dispatch import HeldClickDispatcher
+    from cis.window import MainWindow
 except (ImportError, ValueError):  # pragma: no cover - GTK is optional
     Gdk = None  # type: ignore[assignment]
     Gtk = None  # type: ignore[assignment]
@@ -81,21 +82,26 @@ class FakeGesture:
 
 
 def fake_gtk():
-    return mock.patch(
-        "fanartsort.window.Gtk",
-        SimpleNamespace(
-            Button=FakeButton,
-            Box=FakeWidget,
-            Label=FakeWidget,
-            Image=SimpleNamespace(
-                new_from_icon_name=lambda *_args: FakeWidget()
-            ),
-            GestureClick=FakeGesture,
-            Align=Gtk.Align,
-            Orientation=Gtk.Orientation,
-            PropagationPhase=Gtk.PropagationPhase,
+    fake = SimpleNamespace(
+        Button=FakeButton,
+        Box=FakeWidget,
+        Label=FakeWidget,
+        Image=SimpleNamespace(
+            new_from_icon_name=lambda *_args: FakeWidget()
         ),
+        GestureClick=FakeGesture,
+        Align=Gtk.Align,
+        Orientation=Gtk.Orientation,
+        PropagationPhase=Gtk.PropagationPhase,
     )
+
+    @contextlib.contextmanager
+    def patched():
+        with mock.patch("cis.ui.destination.Gtk", fake), \
+                mock.patch("cis.ui.suggestion_panel.Gtk", fake):
+            yield fake
+
+    return patched()
 
 
 @unittest.skipIf(

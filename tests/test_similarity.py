@@ -6,7 +6,7 @@ try:
 except ImportError:  # pragma: no cover - optional dependency
     np = None  # type: ignore[assignment]
 
-from fanartsort.similarity import ScanCoverage, ScanSnapshot, rank_folders
+from cis.similarity import ScanCoverage, ScanSnapshot, rank_folders
 
 
 def vector(similarity: float) -> "np.ndarray":
