@@ -15,6 +15,7 @@ from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk, Pango
 
 from . import ml_env
 from .breadcrumb import BreadcrumbBar
+from .click_dispatch import HeldClickDispatcher
 from .core import (
     APP_DISPLAY_NAME,
     MoveRecord,
@@ -2099,6 +2100,50 @@ class MainWindow(Adw.ApplicationWindow):
             and name.casefold() == self.folder.name.casefold()
         )
 
+    def _get_folder_click_dispatcher(self) -> HeldClickDispatcher:
+        """Return the click dispatcher shared by search and suggestion rows."""
+
+        dispatcher = getattr(self, "_folder_click_dispatcher", None)
+        if dispatcher is None:
+            dispatcher = HeldClickDispatcher(
+                on_single_click=lambda path: self._move_to(path),
+                on_double_click=lambda path: (
+                    self._on_dest_crumb_activated(path)
+                ),
+            )
+            self._folder_click_dispatcher = dispatcher
+        return dispatcher
+
+    def _wire_folder_row(
+        self, button: Gtk.Button, folder: Path
+    ) -> None:
+        """Defer a click on *button*; a double click re-roots the tree.
+
+        The gesture runs in the capture phase because the button's own gesture
+        claims the release and would hide it from a regular row gesture.
+        """
+
+        dispatcher = self._get_folder_click_dispatcher()
+        gesture = Gtk.GestureClick()
+        gesture.set_button(Gdk.BUTTON_PRIMARY)
+        gesture.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        gesture.connect(
+            "released",
+            lambda g, n_press, _x, _y: dispatcher.click(
+                folder, g, n_press
+            ),
+        )
+        gesture.connect("stopped", lambda g: dispatcher.stopped(g))
+        gesture.connect(
+            "cancel", lambda g, _sequence: dispatcher.cancelled(g)
+        )
+        button.add_controller(gesture)
+        # Enter/Space on a focused row moves immediately: no pointer double
+        # click can follow, so there is nothing to wait for.
+        button.connect(
+            "activate", lambda _button: dispatcher.send_now(folder)
+        )
+
     def _make_create_button(self, name: str) -> Gtk.Button:
         button = Gtk.Button()
         button.add_css_class("flat")
@@ -2164,9 +2209,7 @@ class MainWindow(Adw.ApplicationWindow):
             row.append(text_box)
 
         button.set_child(row)
-        button.connect(
-            "clicked", lambda _button, target=folder: self._move_to(target)
-        )
+        self._wire_folder_row(button, folder)
         return button
 
     # -- Suggestions ------------------------------------------------------
@@ -2568,9 +2611,7 @@ class MainWindow(Adw.ApplicationWindow):
         row.append(score)
 
         button.set_child(row)
-        button.connect(
-            "clicked", lambda _button, target=match.folder: self._move_to(target)
-        )
+        self._wire_folder_row(button, match.folder)
         return button
 
     def _set_suggestion_action(
